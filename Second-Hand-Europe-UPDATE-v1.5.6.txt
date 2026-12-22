@@ -1,10 +1,12 @@
-SECOND HAND EUROPE  v1.5.5  -  HOW TO UPDATE & WHAT'S NEW
+SECOND HAND EUROPE  v1.5.6  -  HOW TO UPDATE & WHAT'S NEW
 ==========================================================
 Second Hand Europe (formerly Gear Search) searches second-hand
 marketplaces across Europe in one go.
 (中文說明在下面)
 
-New in v1.5.5: sold saved items are marked instead of staying "for sale",
+New in v1.5.6: fixes for missed listings in watches and searches, and a notice
+when a new version is out.
+Then: what v1.5.5 added: sold saved items are marked instead of staying "for sale",
 "Seen" marks, hiding listings, quiet hours, shipping estimates, weekly backup.
 Then: what v1.5.4 added (price-drop alerts, merged listings, price history).
 Part 0: what changed from v1.5.1 to v1.5.3 (small clean-up).
@@ -29,7 +31,7 @@ extension from. Keep using the SAME folder and nothing is lost.
    when asked.
 4. Go to  chrome://extensions  and click the round reload arrow on
    the extension (now called Second Hand Europe).
-5. Open it again. chrome://extensions should show version 1.5.5.
+5. Open it again. chrome://extensions should show version 1.5.6.
 
 Do NOT click "Remove" and load a new folder: Chrome treats that as a
 new extension and your saved items and watches would be gone.
@@ -39,8 +41,28 @@ just in case.
 
 
 
-WHAT'S NEW IN v1.5.5
+WHAT'S NEW IN v1.5.6
 --------------------
+- Watches no longer miss listings. Until now each background check
+  read only the newest page of every marketplace. In busy categories
+  one page can cover less than half an hour, so anything listed while
+  your computer was asleep was lost. Checks now read further back
+  until they reach the listings seen last time (up to 6 pages; 3 for
+  Vinted and eBay). If that is still not enough, the watch says so.
+- Marktplaats and 2dehands: scrolling for more used to skip about 10
+  listings per page (a test search showed 115 of 130), and searches
+  with a price range stopped after the first page. Both are fixed.
+- Bazos: pages no longer repeat half of the previous page.
+- Watches: a marketplace that cannot be read is only reported after 3
+  failures in a row, with the time of the last success and a link to
+  open the site. "Check now" still tells you right away.
+- New versions: once a day the extension looks on GitHub for a newer
+  version. If there is one, "Settings" says "Update available" and has
+  a download link. Nothing is downloaded or updated by itself.
+
+
+WHAT v1.5.5 ADDED
+-----------------
 - Sold saved items: when a saved listing has sold (the page says
   SOLD but the listing is still online), it no longer counts as for
   sale. The card turns grey, gets a "Sold" label and moves to the end;
@@ -335,7 +357,7 @@ Good to know
 
 歐洲二手搜尋 Second Hand Europe（原名 Gear Search 二手器材搜尋）：一次搜尋歐洲各國的二手平台。
 
-最前面是 v1.5.5 的新功能（已售出標示、看過標示、隱藏商品、勿擾時段、運費估算、自動備份），接著是 v1.5.4 的新功能（收藏降價通知、合併重複刊登、個人行情紀錄），第零部分是 v1.5.3 跟 v1.5.1 的差別（小整理），第一部分是 v1.5.1 跟 v1.5 的差別（介面整理），第二部分是 v1.5 跟 v1.4 的差別，第三部分是 v1.4 跟 v1.3 的差別，第四部分是 v1.3 跟 v1.2 的差別，第五部分是 v1.2 跟第一版 v1.0.0 比多了什麼。
+最前面是 v1.5.6 的更新（補上追蹤和搜尋會漏掉的商品、新版本提示），接著是 v1.5.5 的新功能（已售出標示、看過標示、隱藏商品、勿擾時段、運費估算、自動備份），接著是 v1.5.4 的新功能（收藏降價通知、合併重複刊登、個人行情紀錄），第零部分是 v1.5.3 跟 v1.5.1 的差別（小整理），第一部分是 v1.5.1 跟 v1.5 的差別（介面整理），第二部分是 v1.5 跟 v1.4 的差別，第三部分是 v1.4 跟 v1.3 的差別，第四部分是 v1.3 跟 v1.2 的差別，第五部分是 v1.2 跟第一版 v1.0.0 比多了什麼。
 從更舊的版本更新的話，你的版本之後的每一部分都適用。
 
 怎麼更新（約 2 分鐘，收藏和追蹤都會保留）
@@ -346,10 +368,18 @@ Good to know
 2. 把新的 second-hand-europe.zip 解壓縮到別的地方。
 3. 把新資料夾裡的所有檔案複製到原本的資料夾（舊資料夾名稱不用改），問你要不要取代時選「取代」。
 4. 打開 chrome://extensions，按插件（現在叫「歐洲二手搜尋」）上的圓形重新載入箭頭。
-5. 重新打開插件。chrome://extensions 上應該顯示 1.5.5 版。
+5. 重新打開插件。chrome://extensions 上應該顯示 1.5.6 版。
 
 不要按「移除」再載入新資料夾：Chrome 會當成新的插件，收藏和追蹤就沒了。
 從 v1.2 開始，也可以先按「匯出備份」以防萬一（v1.5.1 起在側欄最底下齒輪的「設定」裡）。
+
+v1.5.6 更新
+-----------
+- 追蹤不再漏掉商品：以前每次背景檢查，每個平台只讀最新一頁。熱門分類一頁可能還不到半小時，電腦睡著時上架的商品就漏掉了。現在會往後讀，直到接上次看過的商品（最多 6 頁，Vinted、eBay 3 頁）；還是讀不完時，追蹤清單會註明。
+- Marktplaats、2dehands：往下捲載入更多時，每一頁會跳過約 10 件（實測一次搜尋 130 件只看得到 115 件）；設了價格範圍時只讀得到第一頁。兩個都修好了。
+- Bazoš：每一頁不再有一半跟上一頁重複。
+- 追蹤的平台讀不到時，連續 3 次才提示，並寫出上次成功的時間，附上打開該網站的連結。自己按「立即檢查」時還是會馬上說。
+- 新版本提示：每天看一次 GitHub 有沒有新版本，有的話「設定」會顯示「有新版本」和下載連結，不會自動下載或更新。
 
 v1.5.5 新功能
 ------------
