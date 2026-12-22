@@ -81,7 +81,7 @@
       <button type="button" id="settingsBtn" class="side-gear" aria-haspopup="dialog" aria-expanded="false" aria-controls="settingsPanel">
         <svg class="ico"><use href="#i-gear"/></svg>
         <span class="sg-label">設定</span>
-        <small>搜尋・備份・語言</small>
+        <small id="gearNote">搜尋・備份・語言</small>
       </button>
     </div>
   </aside>
@@ -156,6 +156,12 @@
           <option value="zh">中文</option>
           <option value="en">English</option>
         </select>
+      </div>
+      <div class="sp-row">
+        <span class="sp-label">版本</span>
+        <span id="verInfo" class="sp-note"></span>
+        <span class="sp-gap"></span>
+        <a id="updLink" class="upd-link" target="_blank" rel="noopener" hidden></a>
       </div>
     </div>
   </section>

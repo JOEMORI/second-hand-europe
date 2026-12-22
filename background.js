@@ -1,7 +1,8 @@
-import { applyFilters, computeDeals, CATEGORIES, SOURCES, fmt, histKey, histRef, addToHist, pruneHist } from './sources.js';
+import { applyFilters, computeDeals, CATEGORIES, SOURCES, fmt, histKey, histRef, addToHist, pruneHist, sortNewest } from './sources.js';
 import { T, tr, i18nReady, getLang, setLang } from './i18n.js';
 import { checkFavorites } from './favcheck.js';
 import { autoBackup } from './backup.js';
+import { checkUpdate } from './update.js';
 
 const PAGE = 'search.html';
 
@@ -21,14 +22,15 @@ async function ensureOffscreen() {
   await creating;
 }
 
-async function searchMulti(subs, price, used) {
+// extra：{ seen, catchUp }，往後讀到接上次看過的為止
+async function searchMulti(subs, price, used, extra) {
   await ensureOffscreen();
-  return chrome.runtime.sendMessage({ target: 'offscreen', type: 'searchMulti', subs, price, used, lang: getLang() });
+  return chrome.runtime.sendMessage({ target: 'offscreen', type: 'searchMulti', subs, price, used, ...extra, lang: getLang() });
 }
 
-async function browseAll(category, sources, price, q) {
+async function browseAll(category, sources, price, q, extra) {
   await ensureOffscreen();
-  return chrome.runtime.sendMessage({ target: 'offscreen', type: 'browseAll', category, sources, price, q, lang: getLang() });
+  return chrome.runtime.sendMessage({ target: 'offscreen', type: 'browseAll', category, sources, price, q, ...extra, lang: getLang() });
 }
 
 // Vinted、eBay 頁面預設不准被嵌入。只有插件自己的頁面嵌入時，拿掉這個限制，
@@ -100,6 +102,8 @@ chrome.alarms.onAlarm.addListener(a => {
       await maybeCheckFavs();
       // 每週自動備份（到期才存）
       await autoBackup().catch(e => console.warn('auto backup', e));
+      // 每天看一次 GitHub 有沒有新版本
+      await checkUpdate().catch(() => {});
     });
   }
 });
@@ -158,6 +162,19 @@ function checkWatches() {
   return checking;
 }
 
+// 每個平台分開記：上次成功讀到的時間、連續失敗幾次、最近一次「新商品太多沒讀完」。
+// 失敗一兩次多半是暫時的，追蹤清單上連續 3 次才顯示。
+function updateStat(prev = {}, status = {}) {
+  const t = Date.now(), out = { ...prev };
+  for (const [k, st] of Object.entries(status)) {
+    const p = prev[k] || {};
+    if (st.ok) out[k] = { ok: t, fails: 0, ...(st.short ? { gapAt: t, gapN: st.count } : p.gapAt ? { gapAt: p.gapAt, gapN: p.gapN } : {}) };
+    else out[k] = { ...p, fails: (p.fails || 0) + 1, error: st.error || '' };
+  }
+  return out;
+}
+const NEW_MAX = 500;   // 「新上架」最多留幾件
+
 async function runCheck() {
   await i18nReady;
   const { watches = [], dealThreshold = 0.3 } = await chrome.storage.local.get(['watches', 'dealThreshold']);
@@ -166,14 +183,25 @@ async function runCheck() {
   const histAdd = {};
   const startSeeded = Object.fromEntries(watches.map(w => [w.id, JSON.stringify(w.seededNames ?? null)]));
   let found = [];
+  const failed = new Set();
   for (const w of watches) {
     if (w.paused) continue;
+    const srcKeys = [...new Set([...(w.sources || []), ...(w.multi || []).flatMap(m => m.sources || [])])];
     try {
       let res;
+      // 已經記錄過現有商品的平台才往後接；從舊版更新上來還沒有各平台的紀錄時，用整個追蹤上次檢查的時間
+      // （上次有錯誤就不確定是哪個平台，當作不知道，只靠看過的商品判斷）
+      const known = Array.isArray(w.seededNames) ? new Set(w.seededNames) : null;
+      const catchUp = {};
+      for (const k of srcKeys) {
+        if (!SOURCES[k] || !w.seen?.length || (known && !known.has(SOURCES[k].name))) continue;
+        catchUp[k] = { since: w.srcStat ? w.srcStat[k]?.ok || 0 : w.lastError ? 0 : w.lastChecked || 0 };
+      }
+      const extra = { seen: w.seen || [], catchUp };
       // 自訂分類：把分類內容（關鍵字）一起傳過去
-      if (w.category) res = await browseAll(w.customCat ? { ...w.customCat, key: w.category, custom: true } : w.category, w.sources, { min: w.min, max: w.max }, w.catQuery);
-      else res = await searchMulti(w.multi || [{ query: w.query, sources: w.sources }], { min: w.min, max: w.max }, w.used);
-      const { items, errors } = res;
+      if (w.category) res = await browseAll(w.customCat ? { ...w.customCat, key: w.category, custom: true } : w.category, w.sources, { min: w.min, max: w.max }, w.catQuery, extra);
+      else res = await searchMulti(w.multi || [{ query: w.query, sources: w.sources }], { min: w.min, max: w.max }, w.used, extra);
+      const { items, errors, status } = res;
       // 自訂分類的排除字詞可能事後改過，一起套用
       const exclude = [w.exclude, w.customCat?.exclude].filter(Boolean).join(', ');
       // 分類追蹤：有指定關鍵字（在分類裡搜尋）時才檢查標題
@@ -186,17 +214,24 @@ async function runCheck() {
       // 還沒記錄過現有商品的平台（建立追蹤時讀取失敗、或關鍵字剛改過）：這次只記錄，不通知
       const seeded = Array.isArray(w.seededNames) ? new Set(w.seededNames) : null;
       const fresh = filtered
-        .filter(it => !seen.has(it.id) && (!seeded || seeded.has(it.source)))
+        .filter(it => !it.stale && !seen.has(it.id) && (!seeded || seeded.has(it.source)))
         .map(it => (flags[it.id] ? { ...it, deal: flags[it.id] } : it));
       if (seeded) { items.forEach(it => seeded.add(it.source)); w.seededNames = [...seeded]; }
       // 這次結果裡的商品（包括被過濾掉的）都移到清單最後，裁切舊紀錄時才不會被當成新上架再通知一次
       for (const it of items) { seen.delete(it.id); seen.add(it.id); }
       w.seen = [...seen].slice(-Math.max(1500, items.length + 200));
       w.lastChecked = Date.now();
-      w.lastError = errors.join(' / ');
+      w.srcStat = updateStat(w.srcStat, status);
+      for (const [k, st] of Object.entries(status || {})) if (!st.ok) failed.add(SOURCES[k].name);
+      // 有各平台的紀錄就不用這一行；沒有（例如找不到分類）才留著錯誤
+      w.lastError = status ? '' : errors.join(' / ');
       found.push(...fresh.map(it => ({ ...it, query: watchLabel(w), foundAt: Date.now() })));
     } catch (e) {
-      w.lastError = String(e?.message || e);
+      // 整個檢查失敗：每個平台都算失敗一次
+      const error = String(e?.message || e);
+      w.srcStat = updateStat(w.srcStat, Object.fromEntries(srcKeys.map(k => [k, { ok: false, error }])));
+      w.lastError = '';
+      srcKeys.forEach(k => SOURCES[k] && failed.add(SOURCES[k].name));
       w.lastChecked = Date.now();
     }
   }
@@ -206,12 +241,14 @@ async function runCheck() {
   const latest = (now.watches || []).map(w => {
     const r = byId[w.id];
     if (!r) return w;
-    const out = { ...w, seen: r.seen, lastChecked: r.lastChecked, lastError: r.lastError };
+    const out = { ...w, seen: r.seen, lastChecked: r.lastChecked, lastError: r.lastError, srcStat: r.srcStat };
     // 檢查期間你改了自訂分類的關鍵字（seededNames 被清空）：保留你的修改，下次重新記錄
     if (JSON.stringify(w.seededNames ?? null) === startSeeded[w.id] && r.seededNames !== undefined) out.seededNames = r.seededNames;
     return out;
   });
-  const merged = [...found, ...(now.newItems || [])].slice(0, 300);
+  // 一次補回很多時留最新的，不要讓第一個追蹤佔滿
+  const keep = found.length > NEW_MAX ? sortNewest(found).slice(0, NEW_MAX) : found;
+  const merged = [...keep, ...(now.newItems || [])].slice(0, NEW_MAX);
   if (Object.keys(histAdd).length) {
     // 檢查期間搜尋頁可能也寫了行情紀錄：讀最新的再加上去
     const { priceHist: ph = {} } = await chrome.storage.local.get('priceHist');
@@ -223,7 +260,7 @@ async function runCheck() {
 
   await flushQuiet();
   await notifyNew(found);
-  return { found: found.length };
+  return { found: found.length, failed: [...failed] };
 }
 
 // ---------- 勿擾時段 ----------

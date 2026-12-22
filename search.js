@@ -4,11 +4,12 @@ import {
   searchAll, searchMulti, browseAll, applyFilters, computeDeals, computeBrowseFlags, sortNewest, cmpPrice, fmt,
   LINK_SITES, SOURCES, DEFAULT_SOURCES, CATEGORIES, CATALOG, catGroup, STARTER_CATS, LEGACY_CATS,
   REGIONS, regionOf, countryRank, countryName, catSources, taskSource, catHow, parseWords, checkBids, vintedCond,
-  mergeDupes, histKey, histRef, addToHist, pruneHist, HIST_DAYS, eligiblePrice, shipEstimate, SHIP_HOMES,
+  mergeDupes, histKey, histRef, addToHist, pruneHist, HIST_DAYS, eligiblePrice, shipEstimate, SHIP_HOMES, siteHost,
 } from './sources.js';
 import { T, tr, i18nReady, translateDom, locale, getLang, relTime } from './i18n.js';
 import { checkFavorites, restoreFavorite, clearSold } from './favcheck.js';
 import { BACKUP_KEYS, autoBackup } from './backup.js';
+import { checkUpdate, availableUpdate, currentVersion } from './update.js';
 
 const $ = id => document.getElementById(id);
 const store = chrome.storage.local;
@@ -1557,6 +1558,27 @@ function watchLabel(w) {
   return w.query;
 }
 
+// 追蹤的平台連續 3 次讀不到才提示（一兩次多半是暫時的），附上打開網站的按鈕；
+// 新商品多到沒讀完的，註明 24 小時
+const FAILS_SHOWN = 3;
+const shortTime = ts => new Date(ts).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' });
+function watchNotes(w) {
+  const out = [];
+  for (const [k, st] of Object.entries(w.srcStat || {})) {
+    const s = SOURCES[k];
+    if (!s) continue;
+    if (st.fails >= FAILS_SHOWN) {
+      const host = siteHost(k);
+      out.push(el('div', { class: 'errors watch-err', title: st.error || '' },
+        el('span', {}, st.ok ? T`${s.name} 連續 ${st.fails} 次讀不到，上次成功 ${shortTime(st.ok)}` : T`${s.name} 連續 ${st.fails} 次讀不到`),
+        host ? el('a', { href: `https://www.${host}/`, target: '_blank', rel: 'noopener', title: T`在 Chrome 打開一次，有驗證就完成它，下次檢查多半就讀得到` }, T`打開 ${host}`, icon('ext', 'ico tiny')) : null));
+    } else if (st.gapAt && Date.now() - st.gapAt < 86400e3) {
+      out.push(el('div', { class: 'meta' }, T`${s.name} 新商品太多，${shortTime(st.gapAt)} 那次只讀到最近 ${st.gapN} 件，更早的可能沒列出`));
+    }
+  }
+  return out;
+}
+
 async function renderWatches() {
   const { watches = [], interval = 30 } = await store.get(['watches', 'interval']);
   $('interval').value = String(interval);
@@ -1574,6 +1596,7 @@ async function renderWatches() {
         el('div', { class: 'srcs' }, (w.sources || []).map(k => SOURCES[k] && el('span', { class: 'tag inline', style: `--c:${SOURCES[k].color}` }, SOURCES[k].name))),
         w.multi ? el('div', { class: 'meta' }, T`字詞：${w.multi.map(s => s.query).join(', ')}`) : null,
         el('div', { class: 'meta' }, [price, w.exclude ? T`排除：${w.exclude}` : '', w.strict ? T`標題須含關鍵字` : '', w.shipOnly ? T`隱藏只能面交` : '', T`上次檢查 ${checked}`].filter(Boolean).join(' · ')),
+        ...watchNotes(w),
         w.lastError ? el('div', { class: 'errors' }, w.lastError) : null,
       ),
       el('div', { class: 'actions' },
@@ -1636,8 +1659,11 @@ $('checkNow').addEventListener('click', async () => {
   try { r = await chrome.runtime.sendMessage({ type: 'checkNow' }); } catch {}
   btn.disabled = false;
   btn.textContent = r?.found ? T`找到 ${r.found} 件新上架` : T`沒有新上架`;
+  // 自己按的檢查：有平台沒讀到就馬上說，不用等連續 3 次
+  const failed = r?.failed || [];
+  if (failed.length) btn.textContent += failed.length > 2 ? T`（${failed.length} 個平台沒讀到）` : T`（${failed.join(getLang() === 'en' ? ', ' : '、')} 沒讀到）`;
   clearTimeout(btn._resetTimer);
-  btn._resetTimer = setTimeout(() => { btn.textContent = T`立即檢查`; }, 2500);
+  btn._resetTimer = setTimeout(() => { btn.textContent = T`立即檢查`; }, failed.length ? 6000 : 2500);
   renderWatches();
   renderNew(false);
 });
@@ -1741,7 +1767,20 @@ async function renderHistInfo() {
   $('histClear').textContent = T`清除`;
   delete $('histClear').dataset.armed;
 }
-$('settingsBtn').addEventListener('click', () => { if (!$('settingsPanel').hidden) { renderHistInfo(); renderHiddenInfo(); renderBackupInfo(); } });
+$('settingsBtn').addEventListener('click', () => { if (!$('settingsPanel').hidden) { renderHistInfo(); renderHiddenInfo(); renderBackupInfo(); renderUpdate(); } });
+
+// 版本、新版本提示
+async function renderUpdate() {
+  $('verInfo').textContent = 'v' + currentVersion();
+  const u = await availableUpdate();
+  $('updLink').hidden = !u;
+  $('settingsBtn').classList.toggle('has-update', !!u);
+  $('gearNote').textContent = u ? T`有新版本` : T`搜尋・備份・語言`;
+  if (u) {
+    $('updLink').href = u.url;
+    $('updLink').textContent = T`下載新版 v${u.tag}`;
+  }
+}
 
 // 標記看過的商品
 $('markSeen').addEventListener('change', () => {
@@ -1900,6 +1939,8 @@ $('langSel').addEventListener('change', async e => {
 (async () => {
   await i18nReady;
   translateDom();
+  renderUpdate();
+  checkUpdate().then(renderUpdate).catch(() => {});
   document.documentElement.classList.remove('i18n-pending');
   $('langSel').value = getLang();
   const { selectedSources, dealThreshold, usedOnly, shipOnly, viewMode, favView, customCats } = await store.get(['selectedSources', 'dealThreshold', 'usedOnly', 'shipOnly', 'viewMode', 'favView', 'customCats']);

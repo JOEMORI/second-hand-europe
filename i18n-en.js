@@ -432,4 +432,15 @@ export const EN = {
   '勿擾時段：{0}': 'Quiet hours: {0}',
   '{0} 件收藏降價': '{0} saved items dropped in price',
   '打開收藏看看': 'Open your saved items',
+  // ---- v1.5.6 ----
+  '{0} 連續 {1} 次讀不到，上次成功 {2}': '{0} could not be read {1} times in a row. Last success: {2}',
+  '{0} 連續 {1} 次讀不到': '{0} could not be read {1} times in a row',
+  '打開 {0}': 'Open {0}',
+  '在 Chrome 打開一次，有驗證就完成它，下次檢查多半就讀得到': 'Open it once in Chrome and complete any check it shows. The next check can usually read it again',
+  '{0} 新商品太多，{1} 那次只讀到最近 {2} 件，更早的可能沒列出': 'Too many new listings on {0}: the check at {1} only read the latest {2}, so older ones may be missing',
+  '（{0} 個平台沒讀到）': ' ({0} marketplaces not read)',
+  '（{0} 沒讀到）': ' ({0} not read)',
+  '版本': 'Version',
+  '有新版本': 'Update available',
+  '下載新版 v{0}': 'Download v{0}',
 };

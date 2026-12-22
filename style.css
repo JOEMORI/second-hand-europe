@@ -842,3 +842,11 @@ body.is-home #quickList { justify-content: center; }
   .hide-btn:hover { color: #fff; }
   .badge-sold { background: #4a4844; }
 }
+
+/* ============================================================
+   v1.5.6：讀不到的平台、新版本提示
+   ============================================================ */
+.watch-err { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.watch-err a { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+.side-gear.has-update small { color: var(--accent); font-weight: 650; }
+.upd-link { font-size: 13px; font-weight: 650; color: var(--accent); }

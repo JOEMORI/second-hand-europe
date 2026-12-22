@@ -85,6 +85,13 @@ export const SOURCES = {
   vatera:    { name: 'Vatera',        cc: 'HU', cur: 'HUF', lang: 'hu', color: '#f08a00', perLoad: 1,
                search: (q, p, o) => fetchVatera(q, p, o) },
 };
+// 各平台首頁（讀不到時請你打開一次）
+const HOSTS = {
+  vinted: 'vinted.nl', ebay: 'ebay.de', mp: 'marktplaats.nl', tdh: '2dehands.be', ka: 'kleinanzeigen.de',
+  dba: 'dba.dk', blocket: 'blocket.se', tori: 'tori.fi', willhaben: 'willhaben.at', olx_pl: 'olx.pl', bazos_cz: 'bazos.cz',
+  bazos_sk: 'bazos.sk', subito: 'subito.it', olx_pt: 'olx.pt', olx_ro: 'olx.ro', olx_bg: 'olx.bg', vatera: 'vatera.hu',
+};
+export const siteHost = k => HOSTS[k] || '';
 // 每個平台屬於哪個地區：Vinted、eBay 這類多國都在用的放最上面
 export const regionOf = k => (SOURCES[k].multi ? 'multi' : COUNTRY_REGION[SOURCES[k].cc] || 'other');
 
@@ -296,13 +303,15 @@ function adevintaTs(label, rank) {
   return { ts: null, label: label || '' };
 }
 
+// 一頁 30 件：要更多的話，平台還是只給 30 件左右，下一頁卻照你要的件數往後跳，中間的商品會漏掉
+const ADEVINTA_PAGE = 30;
 async function fetchAdevinta(spec, page, opts, base, name, prefix) {
   const lo = num(opts?.price?.min), hi = num(opts?.price?.max);
   const url = withPrice => `${base}/lrp/api/search?` +
     (spec.l1 ? `l1CategoryId=${spec.l1}&` + [].concat(spec.l2 ?? []).map(x => `l2CategoryIds=${x}&`).join('') : '') +
     (spec.q || spec.query ? `query=${enc(spec.q || spec.query)}&` : '') +
     (withPrice ? `attributeRanges[]=PriceCents:${lo != null ? Math.round(lo * 100) : 'null'}:${hi != null ? Math.round(hi * 100) : 'null'}&` : '') +
-    `limit=40&offset=${(page - 1) * 40}&sortBy=SORT_INDEX&sortOrder=DECREASING`;
+    `limit=${ADEVINTA_PAGE}&offset=${(page - 1) * ADEVINTA_PAGE}&sortBy=SORT_INDEX&sortOrder=DECREASING`;
   const get = async u => {
     let res;
     try { res = await fetch(u, { credentials: 'include', headers: { Accept: 'application/json' }, signal: timeoutSignal(20000) }); }
@@ -318,7 +327,10 @@ async function fetchAdevinta(spec, page, opts, base, name, prefix) {
   const [priced, all] = await Promise.all([get(url(true)), get(url(false))]);
   const bids = all.filter(it => it.openPrice);
   // 有價格的結果不滿一頁就是最後一頁（不帶價格的那組會一直有，不能拿來判斷）
-  return withRank([...priced, ...bids], page, priced.length + all.length, priced.length < 40);
+  const out = withRank([...priced, ...bids], page, priced.length + all.length, priced.length < ADEVINTA_PAGE);
+  // 兩組各自照上架時間排，背景檢查判斷「讀到上次看過的了沒」時要分開看
+  out.groups = [out.slice(0, priced.length), out.slice(priced.length)];
+  return out;
 }
 
 export function parseAdevinta(data, base, name, prefix) {
@@ -1088,15 +1100,16 @@ export function parseSubito(data) {
 // ---------- Bazoš（捷克、斯洛伐克） ----------
 const BAZOS = { bazos_cz: 'https://www.bazos.cz', bazos_sk: 'https://www.bazos.sk' };
 
+const BAZOS_PAGE = 40;
 async function fetchBazos(key, q, page, opts) {
   const s = SOURCES[key];
   const { lo, hi } = localRange(opts?.price, s.cur);
   const url = `${BAZOS[key]}/search.php?hledat=${enc(q)}&rubriky=www&hlokalita=&humkreis=25` +
-    `&cenaod=${lo ?? ''}&cenado=${hi ?? ''}&Submit=Hledat&order=&crz=${(page - 1) * 20}`;
+    `&cenaod=${lo ?? ''}&cenado=${hi ?? ''}&Submit=Hledat&order=&crz=${(page - 1) * BAZOS_PAGE}`;
   const doc = await getHtml(url);
   const items = parseBazos(doc, key);
   const raw = doc.querySelectorAll('.inzeraty').length;
-  return withRank(items, page, raw, raw < 20);
+  return withRank(items, page, raw, raw < BAZOS_PAGE);
 }
 
 export function parseBazos(doc, key) {
@@ -1360,7 +1373,8 @@ export function sortNewest(items) {
 
 // 一個平台連續抓幾頁。平台給了空頁就停，表示沒有更多了。
 // 後面某一頁失敗時，保留前面已經抓到的，下次「載入更多」從失敗的那頁重試。
-async function loadPages(fetchPage, start, count, isStale) {
+// until(這一頁, 第幾頁)：回傳 true 就停（背景檢查用：讀到上次看過的商品了）
+async function loadPages(fetchPage, start, count, isStale, until) {
   const items = [];
   let page = start, done = false;
   for (let i = 0; i < count; i++) {
@@ -1369,14 +1383,47 @@ async function loadPages(fetchPage, start, count, isStale) {
     try {
       r = await fetchPage(page);
     } catch (e) {
-      if (items.length) return { items, next: page, done: false };
+      if (items.length) return { items, next: page, done: false, short: !!until };
       throw e;
     }
     page++;
     items.push(...r);
+    const reached = until?.(r, i);
     if (r.end || !(r.rawCount ?? r.length)) { done = true; break; }
+    if (until) {
+      if (reached) break;
+      // 讀到頁數上限還沒接上：回報出去，讓追蹤清單註明
+      if (i === count - 1) return { items, next: page, done, short: true };
+      await new Promise(res => setTimeout(res, 500));
+    }
   }
   return { items, next: page, done };
+}
+
+// ---------- 背景檢查：往後讀到接上次為止 ----------
+// 熱門分類一頁可能只涵蓋半小時，電腦睡一晚更久。只讀第一頁會漏掉中間上架的商品，
+// 所以一頁一頁往後讀，直到最後幾件是上次看過的（或比上次檢查更早），最多讀這麼多頁。
+const CATCHUP_PAGES = { vinted: 3, ebay: 3 };   // 這兩個一頁件數多、也比較容易被擋
+const CATCHUP_DEFAULT = 6;
+const DAY_SLACK = 26 * 3600e3;                  // 有些平台只給日期，留一天多的餘裕
+// seen：看過的商品編號；since：這個平台上次成功讀到的時間（不知道就是 0）
+export function catchUp(seen, since) {
+  const old = it => seen.has(it.id) || (since > 0 && it.ts > 0 && it.ts < since - DAY_SLACK);
+  return (page, i) => {
+    const groups = page.groups || [page];
+    // 第二頁起，排在「最後一件看過的」後面的，是更早以前就有的商品，不是新上架
+    if (i > 0) {
+      for (const g of groups) {
+        const last = g.findLastIndex(it => seen.has(it.id));
+        g.forEach((it, j) => { if (!seen.has(it.id) && (old(it) || (last >= 0 && j > last))) it.stale = true; });
+      }
+    }
+    // 看最後 6 件裡有沒有 2 件是舊的：置頂廣告會一直排在最前面，不能只看有沒有看過的
+    return groups.every(g => {
+      const tail = g.slice(-6);
+      return tail.filter(old).length >= Math.min(2, tail.length);
+    });
+  };
 }
 
 // 同時跑多個工作（一個工作 = 一個平台 × 一個關鍵字），個別失敗不影響其他。
@@ -1384,8 +1431,9 @@ async function loadPages(fetchPage, start, count, isStale) {
 // opts.start：{ 工作 id: 從第幾頁開始 }（載入更多時用）；opts.pages：每個工作抓幾頁（預設看平台設定）
 // onProgress(平台, { status, count, error, done })：同一平台的工作都完成時呼叫一次
 async function runTasks(tasks, onProgress, opts = {}) {
-  const items = [], errors = [], paging = {}, bySrc = {};
-  tasks.forEach(t => { (bySrc[t.src] ||= { left: 0, count: 0, errs: [], ok: false, done: true }).left++; });
+  const items = [], errors = [], paging = {}, bySrc = {}, status = {};
+  tasks.forEach(t => { (bySrc[t.src] ||= { left: 0, count: 0, errs: [], ok: false, done: true, short: false }).left++; });
+  const taskCount = Object.fromEntries(Object.entries(bySrc).map(([k, g]) => [k, g.left]));
   if (tasks.some(t => SOURCES[t.src].cur !== 'EUR')) await ensureRates();
   // 同時最多跑 6 個工作，避免一次對各網站送出幾十個請求、拖慢瀏覽器
   const queue = [...tasks];
@@ -1394,7 +1442,12 @@ async function runTasks(tasks, onProgress, opts = {}) {
     const g = bySrc[t.src];
     const start = opts.start?.[t.id] || 1;
     try {
-      const r = await loadPages(page => t.fetch(page), start, opts.pages || t.pages || SOURCES[t.src].perLoad || 1, opts.isStale);
+      // 背景檢查：這個平台有「上次看過」的紀錄才往後接；同一平台要搜好幾個關鍵字時每個少讀幾頁
+      const cu = opts.catchUp?.[t.src];
+      const until = cu && catchUp(opts.seen || new Set(), cu.since || 0);
+      const cap = until ? Math.min(CATCHUP_PAGES[t.src] || CATCHUP_DEFAULT, taskCount[t.src] > 1 ? 3 : 99) : 0;
+      const r = await loadPages(page => t.fetch(page), start, cap || opts.pages || t.pages || SOURCES[t.src].perLoad || 1, opts.isStale, until);
+      if (r.short) g.short = true;
       items.push(...(t.tag ? r.items.map(it => ({ ...it, matchedQuery: t.tag })) : r.items));
       paging[t.id] = { next: r.next, done: r.done };
       g.ok = true;
@@ -1406,6 +1459,7 @@ async function runTasks(tasks, onProgress, opts = {}) {
       paging[t.id] = { next: start, done: !opts.start };
     }
     if (--g.left === 0) {
+      status[t.src] = g.ok ? { ok: true, count: g.count, short: g.short } : { ok: false, error: g.errs[0] };
       if (g.ok) onProgress?.(t.src, { status: 'ok', count: g.count, done: g.done });
       else {
         errors.push(T`${SOURCES[t.src].name}：${g.errs[0]}`);
@@ -1415,7 +1469,7 @@ async function runTasks(tasks, onProgress, opts = {}) {
   }
   await Promise.all(Array.from({ length: Math.min(6, tasks.length) }, worker));
   const seen = new Set();
-  return { items: items.filter(it => !seen.has(it.id) && seen.add(it.id)), errors, paging };
+  return { items: items.filter(it => !seen.has(it.id) && seen.add(it.id)), errors, paging, status };
 }
 
 const searchOpts = o => ({ price: o?.price, used: o?.used, background: o?.background, isStale: o?.isStale });
@@ -1508,5 +1562,5 @@ export async function searchMulti(subs, onProgress, opts = {}) {
     id: `${k}::${si}`, src: k, tag: subs.length > 1 ? s.query : null, fetch: page => SOURCES[k].search(s.query, page, o),
   })));
   const r = await runTasks(tasks, onProgress, { ...opts, pages: opts.pages || 1 });
-  return { items: r.items, errors: r.errors };
+  return { items: r.items, errors: r.errors, status: r.status };
 }

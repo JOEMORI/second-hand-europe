@@ -45,6 +45,7 @@ A Chrome extension that brings Europe's second-hand marketplaces together in one
 
 - 換算的歐元價格是約略值，以賣家當地價格為準。
 - 網站改版或擋自動讀取時，該平台可能暫時讀不到。
+- 插件每天會連到 GitHub 看一次有沒有新版本，只讀版本號，不會送出你的資料。
 - 版本紀錄見 [CHANGELOG.md](CHANGELOG.md)。
 
 ---
@@ -77,5 +78,7 @@ Vinted, eBay.de, Marktplaats, 2dehands, Kleinanzeigen, DBA, Blocket, Tori, willh
 4. Before the first search, open vinted.nl and vatera.hu once in a normal tab.
 
 To update, copy the new files into the same folder and click reload on `chrome://extensions`. Don't click "Remove", or your saved items and watches are lost.
+
+Once a day the extension asks GitHub whether there is a newer version. It only reads the version number and sends none of your data.
 
 See [CHANGELOG.md](CHANGELOG.md) for version history.
