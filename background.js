@@ -1,4 +1,4 @@
-import { applyFilters, computeDeals, CATEGORIES, SOURCES, fmt, histKey, histRef, addToHist, pruneHist, sortNewest } from './sources.js';
+import { applyFilters, computeDeals, CATEGORIES, SOURCES, fmt, histKey, histRef, addToHist, pruneHist, sortNewest, mainItems } from './sources.js';
 import { T, tr, i18nReady, getLang, setLang } from './i18n.js';
 import { checkFavorites } from './favcheck.js';
 import { autoBackup } from './backup.js';
@@ -208,8 +208,8 @@ async function runCheck() {
       const filtered = applyFilters(items, { ...w, query: w.category ? w.catQuery : w.query, exclude, strict: w.category ? !!w.catQuery && w.strict !== false : w.strict });
       // 素人字詞、分類追蹤的結果型號混雜，算行情沒有意義
       const hk = histKey(w.query);
-      const flags = w.multi || w.category ? {} : computeDeals(filtered, dealThreshold, histRef(priceHist[hk])).flags;
-      if (!w.multi && !w.category && !w.min && !w.max) histAdd[hk] = [...(histAdd[hk] || []), ...filtered];
+      const flags = w.multi || w.category ? {} : computeDeals(filtered, dealThreshold, histRef(priceHist[hk]), w.query).flags;
+      if (!w.multi && !w.category && !w.min && !w.max) histAdd[hk] = [...(histAdd[hk] || []), ...mainItems(filtered, w.query)];
       const seen = new Set(w.seen || []);
       // 還沒記錄過現有商品的平台（建立追蹤時讀取失敗、或關鍵字剛改過）：這次只記錄，不通知
       const seeded = Array.isArray(w.seededNames) ? new Set(w.seededNames) : null;

@@ -4,7 +4,7 @@ import {
   searchAll, searchMulti, browseAll, applyFilters, computeDeals, computeBrowseFlags, sortNewest, cmpPrice, fmt,
   LINK_SITES, SOURCES, DEFAULT_SOURCES, CATEGORIES, CATALOG, catGroup, STARTER_CATS, LEGACY_CATS,
   REGIONS, regionOf, countryRank, countryName, catSources, taskSource, catHow, parseWords, checkBids, vintedCond,
-  mergeDupes, histKey, histRef, addToHist, pruneHist, HIST_DAYS, eligiblePrice, shipEstimate, SHIP_HOMES, siteHost,
+  mergeDupes, histKey, histRef, addToHist, pruneHist, HIST_DAYS, shipEstimate, SHIP_HOMES, siteHost, mainItems, cardPhoto,
 } from './sources.js';
 import { T, tr, i18nReady, translateDom, locale, getLang, relTime } from './i18n.js';
 import { checkFavorites, restoreFavorite, clearSold } from './favcheck.js';
@@ -36,7 +36,6 @@ const state = {
   markSeen: true,       // 標記看過的商品
   homeCc: 'NL',         // 運費估算寄到哪個國家（空字串：不顯示）
   favFilter: 'all',     // 收藏頁：全部 / 降價 / 已售出
-  distPrices: [],       // 這次結果的價格（畫價格分布用）
 };
 
 // ---------- 小工具 ----------
@@ -319,7 +318,7 @@ async function recordHist(gen) {
   let entry = priceHist[key];
   const f = formFiltersNow();
   if (!f.min && !f.max && state.items.length) {
-    entry = addToHist(entry, mergeDupes(state.items)); // 同一件商品刊在兩個平台只算一次
+    entry = addToHist(entry, mainItems(mergeDupes(state.items), state.query?.v.query)); // 同一件商品刊在兩個平台只算一次，配件不記
     await store.set({ priceHist: pruneHist({ ...priceHist, [key]: entry }) });
   }
   if (state.gen !== gen || state.histKey !== key) return;
@@ -396,11 +395,10 @@ function renderStatus() {
       const nDeals = Object.values(state.deals.flags).filter(f => f.kind === 'deal').length;
       extra.append(
         state.deals.hist
-          ? el('span', { class: 'market first', title: T`根據你搜尋這個關鍵字時看過的 ${state.deals.n} 件商品計算（保留 ${HIST_DAYS} 天），有運費或手續費資料的用總價` },
+          ? el('span', { class: 'market first', title: T`根據你搜尋這個關鍵字時看過的 ${state.deals.n} 件商品計算（保留 ${HIST_DAYS} 天，不含配件），有運費或手續費資料的用總價` },
             T`行情中位數 ${eurRound(state.deals.median)}（累積 ${state.deals.n} 件）`)
-          : el('span', { class: 'market first', title: T`根據 ${state.deals.n} 件有標價、非拍賣、非故障的商品計算，有運費或手續費資料的用總價` },
+          : el('span', { class: 'market first', title: T`根據 ${state.deals.n} 件有標價、非拍賣、非故障、非配件的商品計算，有運費或手續費資料的用總價` },
             T`行情中位數 ${eurRound(state.deals.median)}`),
-        priceDist(state.distPrices, state.deals.median),
         el('button', {
           type: 'button',
           class: 'chip deal-toggle' + (state.onlyDeals ? ' active' : ''),
@@ -414,37 +412,6 @@ function renderStatus() {
   }
   extra.hidden = !extra.childNodes.length;
   renderErrors(state.progress, $('statusErr'));
-}
-
-// 價格分布小圖：這次結果的價格分成 14 格（去掉最便宜、最貴各 5%），直線是行情中位數
-function priceDist(prices, med) {
-  if (prices.length < 8) return null;
-  const s = [...prices].sort((a, b) => a - b);
-  const q = f => s[Math.min(s.length - 1, Math.max(0, Math.round(f * (s.length - 1))))];
-  const lo = q(0.05), hi = q(0.95);
-  if (!(hi > lo)) return null;
-  const N = 14, W = 112, H = 22, bw = W / N;
-  const bins = Array(N).fill(0);
-  for (const p of s) if (p >= lo && p <= hi) bins[Math.min(N - 1, Math.floor((p - lo) / (hi - lo) * N))]++;
-  const top = Math.max(...bins);
-  const NS = 'http://www.w3.org/2000/svg';
-  const mk = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
-  const svg = mk('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, class: 'dist-svg', 'aria-hidden': 'true' });
-  bins.forEach((n, i) => {
-    if (!n) return;
-    const h = Math.max(2, Math.round(n / top * (H - 2)));
-    const r = mk('rect', { x: (i * bw + 0.5).toFixed(1), y: H - h, width: (bw - 1).toFixed(1), height: h, rx: 1 });
-    const a = lo + (hi - lo) * i / N, b = lo + (hi - lo) * (i + 1) / N;
-    r.append(mk('title', {}));
-    r.firstChild.textContent = T`${eurRound(a)}–${eurRound(b)}：${n} 件`;
-    svg.append(r);
-  });
-  if (med > 0) {
-    const x = Math.min(W - 1, Math.max(1, (med - lo) / (hi - lo) * W));
-    svg.append(mk('line', { x1: x, x2: x, y1: 0, y2: H, class: 'dist-med' }));
-  }
-  return el('span', { class: 'dist', title: T`這次結果的價格分布（不含最便宜、最貴各 5%）；直線是行情中位數` },
-    el('small', {}, eurRound(lo)), svg, el('small', {}, eurRound(hi)));
 }
 
 function sortItems(items, mode, flags = {}) {
@@ -471,8 +438,7 @@ function renderResults() {
   const merged = mergeDupes(state.items);
   state.deals = state.naive
     ? { median: null, n: 0, flags: computeBrowseFlags(merged).flags }
-    : computeDeals(merged, state.threshold, state.hist);
-  state.distPrices = merged.map(eligiblePrice).filter(p => p != null);
+    : computeDeals(merged, state.threshold, state.hist, state.query?.v.query);
   renderStatus();
   let items = sortItems(merged, $('sort').value, state.deals.flags);
   if (state.onlySource) items = items.filter(i => fromSource(i, state.onlySource));
@@ -566,6 +532,16 @@ function shipEst(it) {
 }
 const SHIP_TIP = () => T`用郵局寄一個小包裹（約 2 公斤以內，例如一台相機）的大約運費，實際看賣家和包裹大小；不少賣家只寄國內，要先問。`;
 
+// 商品照片：一般螢幕用中圖、Retina 用大圖；讀不到就退回平台原本的縮圖
+function photo(it, lazy = true) {
+  const p = cardPhoto(it);
+  if (!p) return null;
+  const img = el('img', { src: p.src, alt: '', referrerpolicy: 'no-referrer', ...(lazy ? { loading: 'lazy' } : {}) });
+  if (p.big !== p.src) img.srcset = `${p.src} 1x, ${p.big} 2x`;
+  img.addEventListener('error', () => { img.removeAttribute('srcset'); if (it.image && it.image !== p.src) img.src = it.image; }, { once: true });
+  return img;
+}
+
 function card(it, opts = {}) {
   const fav = state.favIds.has(it.id);
   const star = el('button', {
@@ -594,7 +570,7 @@ function card(it, opts = {}) {
   }, icon('eye-off'));
   const node = el('a', { class: cls, href: it.url, target: '_blank', rel: 'noopener' },
     el('div', { class: 'img' },
-      it.image ? el('img', { src: it.image, loading: 'lazy', alt: '', referrerpolicy: 'no-referrer' }) : null,
+      photo(it),
       srcTag(it),
       opts.fav ? null : el('span', { class: 'seen-tag' }, T`看過`),
       hide,
@@ -605,7 +581,6 @@ function card(it, opts = {}) {
       el('div', { class: 'price-row' }, el('span', { class: 'price' }, it.priceLabel), dropEls(it), badge),
       it.total != null ? el('div', { class: 'total', title: it.totalNote || '' }, T`總價約 € ${fmt(it.total)}`) : null,
       it.localLabel ? el('div', { class: 'total', title: T`依歐洲央行匯率換算` }, T`當地價格 ${it.localLabel}`) : null,
-      ship ? el('div', { class: 'ship-est', title: SHIP_TIP() }, ship) : null,
       el('div', { class: 'title' }, it.title),
       // 列表模式才顯示：平台名稱和標示放在文字列
       el('div', { class: 'list-tags' },
@@ -617,6 +592,8 @@ function card(it, opts = {}) {
       // 地點、上架時間、可否寄送放同一行
       meta || it.extra ? el('div', { class: 'meta' }, meta || null, meta && it.extra ? ' · ' : null,
         it.extra ? el('span', { class: it.shipping === 'no' ? 'pickup' : '' }, it.extra) : null) : null,
+      // 運費放最下面，每張卡片的標題才會對齊
+      ship ? el('div', { class: 'ship-est', title: SHIP_TIP() }, ship) : null,
       opts.matched ? el('div', { class: 'meta q' }, T`字詞：${opts.matched}`) : null,
       opts.query ? el('div', { class: 'meta q' }, T`追蹤：${opts.query}`) : null,
       opts.note ? el('div', { class: 'note-line' }, T`備註：${opts.note}`) : null,
@@ -812,7 +789,7 @@ async function renderFavs() {
     let timer;
     const note = el('textarea', {
       placeholder: T`備註：例如快門慢速不準、可議價到 €600、要問有沒有霉…`,
-      rows: 2,
+      rows: 1,
       oninput: e => {
         clearTimeout(timer);
         timer = setTimeout(async () => {
@@ -822,9 +799,14 @@ async function renderFavs() {
       },
     });
     note.value = f.note || '';
+    // 沒寫備註的只留一行「＋ 加備註」，點了才出現輸入框；清空後離開又收起來
+    const addNote = el('button', { type: 'button', class: 'add-note', onclick: () => { addNote.hidden = true; note.hidden = false; note.focus(); } }, T`＋ 加備註`);
+    note.hidden = !note.value;
+    addNote.hidden = !note.hidden;
+    note.addEventListener('blur', () => { if (!note.value.trim()) { note.hidden = true; addNote.hidden = false; } });
     const ship = shipEst(f);
     return el('div', { class: 'fav' + (f.soldAt ? ' sold' : '') },
-      el('a', { class: 'thumb', href: f.url, target: '_blank', rel: 'noopener' }, f.image ? el('img', { src: f.image, alt: '', referrerpolicy: 'no-referrer' }) : null),
+      el('a', { class: 'thumb', href: f.url, target: '_blank', rel: 'noopener' }, photo(f)),
       el('div', { class: 'info' },
         el('div', { class: 'head' },
           el('span', { class: 'tag inline', style: `--c:${colorOf(f.source)}` }, f.source),
@@ -836,6 +818,7 @@ async function renderFavs() {
           ship ? el('span', { class: 'total inline ship-est', title: SHIP_TIP() }, ship) : null),
         el('div', { class: 'meta' }, [f.location, f.extra, T`收藏於 ${new Date(f.savedAt).toLocaleDateString(locale())}`,
           f.soldAt ? T`${new Date(f.soldAt).toLocaleDateString(locale())} 發現已售出` : ''].filter(Boolean).join(' · ')),
+        addNote,
         note,
       ),
       el('button', { type: 'button', class: 'ghost small icon-only', title: T`移除收藏`, onclick: () => toggleFav(f) }, icon('x')),
@@ -856,7 +839,7 @@ async function renderRemoved() {
   box.hidden = !favRemoved.length;
   $('favRemovedCount').textContent = favRemoved.length;
   $('favRemovedList').replaceChildren(...favRemoved.map(f => el('div', { class: 'fav gone' },
-    el('a', { class: 'thumb', href: f.url, target: '_blank', rel: 'noopener' }, f.image ? el('img', { src: f.image, alt: '', referrerpolicy: 'no-referrer' }) : null),
+    el('a', { class: 'thumb', href: f.url, target: '_blank', rel: 'noopener' }, photo(f)),
     el('div', { class: 'info' },
       el('div', { class: 'head' },
         el('span', { class: 'tag inline', style: `--c:${colorOf(f.source)}` }, f.source),

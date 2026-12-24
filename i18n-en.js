@@ -68,7 +68,7 @@ export const EN = {
   '顯示全部': 'Show all',
   '只看 {0}': 'Only {0}',
   '素人字詞搜尋：只標示素人線索': 'Naive-term search: only seller clues are flagged',
-  '根據 {0} 件有標價、非拍賣、非故障的商品計算，有運費或手續費資料的用總價': 'Based on {0} priced, non-auction, working items; total price used where shipping or fees are known',
+  '根據 {0} 件有標價、非拍賣、非故障、非配件的商品計算，有運費或手續費資料的用總價': 'Based on {0} priced, non-auction, working items, accessories left out; total price used where shipping or fees are known',
   '行情中位數 {0}': 'Median price {0}',
   '只看疑似便宜': 'Bargains only',
   '有標價的商品太少，無法估算行情': 'Too few priced items to estimate a going price',
@@ -380,7 +380,7 @@ export const EN = {
   '{0} · 共 {1} 件降價': '{0} · {1} price drops',
   '同一件商品也刊登在 {0}': 'Also listed on {0}',
   '行情中位數 {0}（累積 {1} 件）': 'Median price {0} ({1} listings over time)',
-  '根據你搜尋這個關鍵字時看過的 {0} 件商品計算（保留 {1} 天），有運費或手續費資料的用總價': 'Based on {0} listings you have seen for this search (kept {1} days); totals used where shipping or fees are known',
+  '根據你搜尋這個關鍵字時看過的 {0} 件商品計算（保留 {1} 天，不含配件），有運費或手續費資料的用總價': 'Based on {0} listings you have seen for this search (kept {1} days, accessories left out); totals used where shipping or fees are known',
   '行情紀錄': 'Price history',
   '每次搜尋同一個關鍵字，都會記下看到的價格（保留 180 天）。累積 20 件以上後，「低於行情」改用這個長期行情判斷，比只看一次搜尋準。設了價格範圍的搜尋不記錄。': 'Each time you search the same keyword, the prices you see are saved (kept 180 days). Once there are 20 or more, "below market" uses this long-term median, which is more reliable than a single search. Searches with a price range are not recorded.',
   '{0} 個關鍵字': '{0} searches',
@@ -415,8 +415,6 @@ export const EN = {
   '沒有': 'None',
   '全部恢復': 'Show all again',
   '再按一次恢復': 'Click again to restore',
-  '{0}–{1}：{2} 件': '{0}–{1}: {2} listings',
-  '這次結果的價格分布（不含最便宜、最貴各 5%）；直線是行情中位數': 'Price spread of these results (cheapest and priciest 5% left out); the line is the median price',
   '運費估算寄到': 'Estimate shipping to',
   '不顯示': 'Off',
   '外國平台的商品標出寄到這個國家的大約運費（小包裹、約 2 公斤以內，用郵局寄）。只是估計，不少賣家只寄國內。': 'Listings on foreign marketplaces show a rough shipping cost to this country (small parcel up to about 2 kg, by post). It is only an estimate, and many sellers only ship domestically.',
@@ -443,4 +441,6 @@ export const EN = {
   '版本': 'Version',
   '有新版本': 'Update available',
   '下載新版 v{0}': 'Download v{0}',
+  // ---- v1.5.7 ----
+  '＋ 加備註': '+ Add a note',
 };

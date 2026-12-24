@@ -783,7 +783,7 @@ body.is-home #quickList { justify-content: center; }
 }
 
 /* ============================================================
-   v1.5.5：已售出、看過、隱藏、收藏篩選、價格分布、運費估算
+   v1.5.5：已售出、看過、隱藏、收藏篩選、運費估算
    ============================================================ */
 .badge-sold { font-size: 10.5px; font-weight: 700; line-height: 17px; padding: 0 8px; border-radius: 999px; background: #3a3835; color: #eee; white-space: nowrap; }
 .card.is-sold .img img { filter: grayscale(1); opacity: .6; }
@@ -817,13 +817,6 @@ body.is-home #quickList { justify-content: center; }
 .ship-est { font-size: 12px; color: var(--muted); }
 .grid.list .lc-price .ship-est { color: var(--muted); }
 
-.dist { display: inline-flex; align-items: center; gap: 5px; }
-.dist small { font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; }
-.dist-svg { display: block; overflow: visible; }
-.dist-svg rect { fill: color-mix(in srgb, var(--text) 22%, transparent); }
-.dist-svg rect:hover { fill: color-mix(in srgb, var(--text) 45%, transparent); }
-.dist-svg .dist-med { stroke: var(--accent); stroke-width: 1.5; }
-
 .quiet { display: inline-flex; align-items: center; gap: 6px; }
 .quiet select { font-size: 13px; padding-top: 3px; padding-bottom: 3px; }
 
@@ -850,3 +843,27 @@ body.is-home #quickList { justify-content: center; }
 .watch-err a { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
 .side-gear.has-update small { color: var(--accent); font-weight: 650; }
 .upd-link { font-size: 13px; font-weight: 650; color: var(--accent); }
+
+/* ============================================================
+   v1.5.7：側欄、卡片、收藏清單的細節
+   ============================================================ */
+/* 地區勾選數量：灰色就好，橘色留給「有新東西」 */
+.src-n { background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--muted); }
+/* 設定鈕貼齊側欄底部，捲動時下面不會露出平台清單 */
+.side { padding-bottom: 0; }
+.side-foot { margin-bottom: 0; padding: 10px 0 18px; }
+/* 分類瀏覽的價格框：不要被固定的工具列蓋到 */
+.pricebar { margin-bottom: 30px; }
+.card .ship-est { margin-top: 1px; }
+/* 收藏清單：沒寫備註的只留一行 */
+.fav { padding: 10px 12px; }
+.fav .info { gap: 1px; }
+.fav .thumb { width: 104px; aspect-ratio: 4 / 3; }
+.fav textarea { field-sizing: content; min-height: 34px; max-height: 160px; padding-top: 7px; padding-bottom: 7px; }
+.add-note { align-self: flex-start; border: 0; background: none; color: var(--muted); font-size: 12.5px; padding: 3px 0; margin-top: 1px; cursor: pointer; }
+.add-note:hover, .add-note:focus-visible { color: var(--accent); }
+@media (max-width: 900px) {
+  .side { padding-bottom: 16px; }
+  .side-foot { padding: 0; }
+  .fav .thumb { width: 88px; }
+}

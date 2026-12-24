@@ -616,6 +616,21 @@ const VINTED_COND = {
 // 已經存起來的新上架、收藏也用這個翻譯（舊資料裡可能是英文）
 export const vintedCond = c => (VINTED_COND[c] ? tr(VINTED_COND[c]) : c);
 
+// ---------- 卡片照片 ----------
+// 平台給的縮圖多半只有 100 到 230 點寬，放大到卡片上會糊。改用中圖，Retina 螢幕用大圖。
+// 收藏、新上架裡以前存的商品也適用。回傳 { src, big }
+export function cardPhoto(it) {
+  const src = it.image || it.imageLarge || null, big = it.imageLarge || src;
+  if (!src) return null;
+  if (it.source === 'Marktplaats' || it.source === '2dehands') {
+    const at = n => src.replace(/(rule=ecg_mp_eps\$_)\d+/, (_, p) => p + n);
+    return { src: at(83), big: at(85) };
+  }
+  if (it.source === 'willhaben') return { src: big, big };
+  if (it.source === 'Kleinanzeigen' || it.source === 'Vinted') return { src, big };
+  return { src, big: src };
+}
+
 export function parseVinted(list) {
   return mapSafe((list || [])
     .filter(Boolean)
@@ -1158,6 +1173,59 @@ export function parseBazos(doc, key) {
 // 標題含這些字的多半是故障機或零件，不列入行情計算
 export const PARTS_RE = /defekt|defect|kapot|onderdelen|ersatzteil|for parts|not working|bastler|niet werkend|funktioniert nicht|pour pi[eè]ces|hors service/i;
 
+// ---------- 配件 ----------
+// 搜「Rolleiflex」會混進皮套、濾鏡、說明書、「給 Rolleiflex 用的」東西。配件跟相機比價沒有意義：
+// 不算進行情，也不標「低於行情」。標題裡的配件字詞（荷、德、英、法、義、西、北歐、捷克）：
+const ACC_WORDS = [
+  // 包、皮套、背帶
+  '[\\p{L}-]*tasche', 'etuis?', 'étuis?', '(?:camera|draag|schouder|leren?)?tas(?:je|sen)?', 'hoes(?:je)?', '(?:half ?)?cases?', 'camera ?bags?', 'bag', 'custodi[ae]', 'borsa', 'sacoche', 'housse', '[\\p{L}]*väska', '[\\p{L}]*taske', '[\\p{L}]*laukku', 'brašna', 'pouzdro', 'bolsa', 'funda',
+  '[\\p{L}]*straps?', '(?:draag|schouder|nek|camera)?riem(?:en)?', '[\\p{L}]*gurt', 'tracolla', 'cinghia', 'courroie', 'sangle', 'popruh', 'correa',
+  // 濾鏡、遮光罩、蓋子
+  '[\\p{L}]*filters?', 'filtr[oieu]s?', 'filtres?', 'zonnekap', '[\\p{L}]*(?:sonnen|gegenlicht)blende', 'lens ?hoods?', 'paraluce', 'pare-?soleil', 'sluneční clona', 'modlysblænde', 'motljusskydd', '(?:lens|body) ?caps?', '(?:lens|body)dop(?:je)?', '[\\p{L}]*deckel', 'tappo', 'bouchons?', 'bodenplatte', 'bottom ?plate', 'calotta',
+  // 說明書、書、海報
+  'handleiding(?:en)?', 'gebruiksaanwijzing', '[\\p{L}]*anleitung(?:en)?', 'manual(?:s|er|e)?(?! focus)', 'libretto', 'istruzioni', 'instructions?', 'instruktion[\\p{L}]*', 'handbook', 'handbuch', "mode d['’]emploi", 'brochures?', 'broschüren?', '[\\p{L}]*prospekt', 'folder', 'katalog', 'catalog(?:ue|us|o)?', '(?:[\\p{L}]+-)?buch', '(?:foto(?:grafie)?)?boek(?:je|en)?', 'books?', 'knihy?', 'libro', 'livre', 'revue', 'poster', 'advertisement', 'fascicule', 'documentatie', 'quadr(?:o|etto)', 'calamita',
+  // 握把、過片、閃燈、其他零組件
+  '[\\p{L}]*griff', 'handgreep', '(?:hand ?)?grip', 'poignée', 'impugnatura', '(?:rapid ?)?winder', '[\\p{L}]*blitz(?:gerät)?', 'flash', 'flitser', 'rückwand', 'achterwand', 'drahtauslöser', 'draadontspanner', 'cable release', '[\\p{L}]*adapter[\\p{L}]*', 'adattatore', 'statief', 'stativ', 'tripod', 'treppiede', '(?:korrektur|korrektions)linse', 'sucherlupe', 'objektivhalter', 'lens holder', 'ladegerät', 'oplader', 'charger', 'rolleikin', 'filmmagazin', 'scatola', 'boîte', '(?:lege )?doos',
+  'zubehör', 'accessoires?', 'accessori', 'accessories', 'toebehoren', 'tilbehør', 'tillbehör', 'příslušenství',
+];
+const ACC_RE = new RegExp('(?<![\\p{L}\\d])(?:' + ACC_WORDS.join('|') + ')(?![\\p{L}\\d])', 'iu');
+// 配件字詞前面有「＋、附、含、和」這類字：是商品附贈的（相機＋皮套），不是單賣配件
+const WITH_RE = /\s[+&]|\+\s|(?<!\p{L})(?:met|mit|m\/|with|w\/|incl\.?|inclusief|inclusive|inkl\.?|und|en|and|avec|et|con|e|ed|più|y|med|og|och|samt|sekä|ja|plus|zzgl\.?|s|komplet\p{L}*|complet\p{L}*|completa|set|sada)(?!\p{L})/iu;
+const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+export function accessoryTest(query) {
+  const words = String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
+  // 本來就在找配件（例如「rolleiflex tas」）：不用分
+  if (!words.length || ACC_RE.test(query)) return () => false;
+  const w0 = words.find(w => w.length >= 3);
+  // 「給 Rolleiflex 用」：für / voor / for / pour / per … 後面不遠就是搜尋的字（「給收藏家」「出售」不算）
+  const forRe = w0 && new RegExp('(?<!\\p{L})(?:(?:für|fuer|voor|for|pour|per|para|pro)(?! (?:sale|parts|appassionat|collezion|collect|sammler|liebhaber|bastler|liefhebber|verzamel|amateur))|f\\.|till(?! salu)|til(?! salg)|passt an|fits)\\s.{0,20}' + escRe(w0), 'iu');
+  return title => {
+    const t = String(title || '');
+    if (forRe?.test(t)) return true;
+    const m = t.match(ACC_RE);
+    if (!m) return false;
+    const before = t.slice(0, m.index);
+    if (WITH_RE.test(before)) return false;
+    // 「Rolleiflex 3.5F, Tasche」：逗號前面已經是完整的商品，後面是附的
+    const comma = before.lastIndexOf(',');
+    return !(comma > 0 && words.every(w => before.slice(0, comma).toLowerCase().includes(w)));
+  };
+}
+// 這批商品裡哪些是配件（回傳編號）。有些搜尋的商品本身就是包包、背帶（例如 Freitag）：
+// 如果「配件」跟其他商品差不多貴，表示那就是主要商品，不分
+export function accessoryIds(items, query) {
+  const isAcc = accessoryTest(query);
+  const acc = items.filter(i => isAcc(i.title));
+  if (!acc.length) return new Set();
+  const ids = new Set(acc.map(i => i.id));
+  const a = acc.map(eligiblePrice).filter(p => p != null);
+  const rest = items.filter(i => !ids.has(i.id)).map(eligiblePrice).filter(p => p != null);
+  if (rest.length < 5 || (a.length && median(a) >= median(rest) * 0.5)) return new Set();
+  return ids;
+}
+// 去掉配件（記行情紀錄用）
+export const mainItems = (items, query) => { const ids = accessoryIds(items, query); return ids.size ? items.filter(i => !ids.has(i.id)) : items; };
+
 // 比價用的價格：有總價（含運費、手續費）就用總價
 export const cmpPrice = i => (i.total ?? i.price);
 
@@ -1169,7 +1237,7 @@ const median = arr => {
 // 算行情用的價格：有標價、不是拍賣、不是故障 / 零件機
 export const eligiblePrice = i => (cmpPrice(i) > 0 && !i.isAuction && !PARTS_RE.test(i.title || '') ? cmpPrice(i) : null);
 
-// 中位數；先去掉便宜得不合理的（配件、說明書）再算，避免拉低行情。少於 5 件不算
+// 中位數；先去掉便宜得不合理的（漏網的配件、說明書）再算，避免拉低行情。少於 5 件不算
 export function robustMedian(prices) {
   if (prices.length < 5) return null;
   const rough = median(prices);
@@ -1182,8 +1250,10 @@ export function robustMedian(prices) {
 // 拍賣（起標價、出價中）不算，因為顯示的不是最終價格。
 // ref：個人行情紀錄（同一個關鍵字過去看過的價格），累積 HIST_MIN 件以上就改用它
 export const HIST_MIN = 20;
-export function computeDeals(items, threshold = 0.3, ref = null) {
-  const prices = items.map(eligiblePrice).filter(p => p != null);
+// query：搜尋的關鍵字，用來分出配件（配件不算進行情、不標記）
+export function computeDeals(items, threshold = 0.3, ref = null, query = '') {
+  const acc = accessoryIds(items, query);
+  const prices = items.filter(i => !acc.has(i.id)).map(eligiblePrice).filter(p => p != null);
   const hist = ref && ref.n >= HIST_MIN && ref.median > 0 ? ref : null;
   const base = hist || robustMedian(prices);
   if (!base) return { median: null, n: prices.length, flags: {} };
@@ -1192,7 +1262,7 @@ export function computeDeals(items, threshold = 0.3, ref = null) {
   for (const i of items) {
     const p = cmpPrice(i);
     if (PARTS_RE.test(i.title || '')) { flags[i.id] = { kind: 'parts' }; continue; }
-    if (!(p > 0) || i.isAuction || !threshold) continue;
+    if (!(p > 0) || i.isAuction || !threshold || acc.has(i.id)) continue;
     if (p < med * 0.15) flags[i.id] = { kind: 'odd' }; // 便宜得不合理：多半是配件
     else if (1 - p / med >= threshold) flags[i.id] = { kind: 'deal', pct: Math.round((1 - p / med) * 100) };
   }
@@ -1202,9 +1272,11 @@ export function computeDeals(items, threshold = 0.3, ref = null) {
 // ---------- 個人行情紀錄 ----------
 // 每個關鍵字存最近 180 天看過的商品價格（同一件只算一次，最多 400 件），最多保留 80 個關鍵字
 export const HIST_DAYS = 180;
+// v1.5.7 起不記配件。以前的紀錄混了配件、又沒存標題分不出來，所以重新開始累積
+const HIST_VER = 2;
 export const histKey = (q, cat = '') => `${cat || ''}|${String(q || '').toLowerCase().replace(/\s+/g, ' ').trim()}`;
 export function addToHist(entry, items, now = Date.now()) {
-  const map = { ...(entry?.items || {}) };
+  const map = { ...(entry?.v === HIST_VER ? entry.items : {}) };
   for (const i of items) {
     const p = eligiblePrice(i);
     if (p != null) map[i.id] = [Math.round(p * 100) / 100, now];
@@ -1213,11 +1285,11 @@ export function addToHist(entry, items, now = Date.now()) {
     .filter(([, v]) => now - v[1] < HIST_DAYS * 86400e3)
     .sort((a, b) => b[1][1] - a[1][1])
     .slice(0, 400);
-  return { at: now, items: Object.fromEntries(kept) };
+  return { at: now, v: HIST_VER, items: Object.fromEntries(kept) };
 }
-export const pruneHist = all => Object.fromEntries(Object.entries(all || {}).sort((a, b) => (b[1]?.at || 0) - (a[1]?.at || 0)).slice(0, 80));
+export const pruneHist = all => Object.fromEntries(Object.entries(all || {}).filter(([, e]) => e?.v === HIST_VER).sort((a, b) => (b[1]?.at || 0) - (a[1]?.at || 0)).slice(0, 80));
 export function histRef(entry) {
-  if (!entry?.items) return null;
+  if (!entry?.items || entry.v !== HIST_VER) return null;
   const cut = Date.now() - HIST_DAYS * 86400e3;
   return robustMedian(Object.values(entry.items).filter(v => v[1] > cut).map(v => v[0]));
 }
