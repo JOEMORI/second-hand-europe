@@ -497,14 +497,18 @@ async function fetchVinted(spec, page, opts) {
   if (lo != null || hi != null) parts.push('currency=EUR');
   parts.push('order=newest_first', 'page=' + page);
   const url = 'https://www.vinted.nl/catalog?' + parts.join('&');
-  return withRank(parseVinted(await vintedItems(url, opts?.background, opts?.isStale)), page);
+  return withRank(parseVinted(await vintedItems(url, opts)), page);
 }
 
-// Vinted 有防機器人機制，常常擋掉插件直接送出的請求。依序嘗試：
-// 1. 直接讀取  2. 在看不見的框架裡打開頁面讀取
+// Vinted 有防機器人機制，也常因為登入狀態過期而讀不到。依序嘗試：
+// 1. 不帶登入狀態直接讀取  2. 帶登入狀態讀取  3. 在看不見的框架裡打開頁面讀取
 // 同一個網址 5 分鐘內重用結果，切換價格再切回來不用重讀。
+// fresh：你自己按了搜尋，一定重新讀，不然 5 分鐘內剛上架的商品會看不到。
 const vintedCache = new Map();
-async function vintedItems(url, background, isStale) {
+const vintedBase = url => url.replace(/&page=\d+$/, '');
+async function vintedItems(url, { background, isStale, fresh } = {}) {
+  // 同一組條件的其他頁也一起丟掉：新商品會把後面每一頁往後推，舊的第二頁接不上新的第一頁
+  if (fresh) for (const k of vintedCache.keys()) if (vintedBase(k) === vintedBase(url)) vintedCache.delete(k);
   const hit = vintedCache.get(url);
   if (hit && Date.now() - hit.at < 5 * 60e3) return hit.items;
   const items = await vintedGate(() => {
@@ -548,8 +552,8 @@ function refreshVintedSession() {
 
 async function vintedLoad(url, background, isStale) {
   let why = '';
-  const direct = async () => {
-    const res = await fetch(url, { credentials: 'include', signal: timeoutSignal(20000) });
+  const direct = async credentials => {
+    const res = await fetch(url, { credentials, signal: timeoutSignal(20000) });
     if (!res.ok) return { why: T`直接讀取回應 ${res.status}` };
     const html = await res.text();
     const list = extractVintedItems(html);
@@ -558,13 +562,20 @@ async function vintedLoad(url, background, isStale) {
     const expired = /session-refresh/.test(res.url) || /<title>Session refresh/i.test(html);
     return { why: T`頁面裡找不到商品資料`, expired };
   };
+  // 搜尋結果不用登入就看得到。先不帶登入狀態讀：你的登入過期時不會被轉到「session-refresh」，
+  // 也不會動到你自己開著的 Vinted 分頁
   try {
-    let r = await direct();
+    const r = await direct('omit');
+    if (r.list) return r.list;
+  } catch {}
+  if (isStale?.()) throw new Error(T`已取消`);
+  try {
+    let r = await direct('include');
     if (r.list) return r.list;
     if (r.expired) {
       // 跟 Vinted 網頁一樣，先更新登入狀態再讀一次
       await refreshVintedSession();
-      r = await direct();
+      r = await direct('include');
       if (r.list) return r.list;
     }
     why = r.why;
@@ -622,6 +633,21 @@ async function readViaFrame(url, isStale, { scripts = false, timeout = 20000 } =
     frame.remove();
     releaseFrameSlot();
   }
+}
+
+// Vinted 的列表沒有上架時間，但商品編號會隨時間增加。估計某個時間點大約是第幾號：
+// 讀一次全站最新上架得到現在的編號，再往回推。實測每天增加 400 萬到 1400 萬號，用 1000 萬，
+// 寧可多列幾件稍早的，也不要漏掉。讀不到就用這次結果裡最大的編號（latest）。
+const VINTED_PER_MS = 1e7 / 86400e3;
+export async function vintedIdAt(time, latest = 0) {
+  let top = latest;
+  try {
+    const res = await fetch('https://www.vinted.nl/catalog?order=newest_first&page=1', { credentials: 'omit', signal: timeoutSignal(20000) });
+    const ids = parseVinted(extractVintedItems(await res.text())).map(i => i.vintedId).sort((a, b) => a - b);
+    // 取中間那件，偶爾排進來的舊商品不影響
+    if (ids.length) top = Math.max(top, ids[ids.length >> 1]);
+  } catch {}
+  return top - Math.max(0, Date.now() - time) * VINTED_PER_MS;
 }
 
 export function extractVintedItems(html) {
@@ -1204,6 +1230,7 @@ export function parseBazos(doc, key) {
       location: loc,
       dateLabel: ts ? shortDate(ts) : '',
       ts,
+      dayOnly: true,
       shipping: null,
       extra: '',
       rank: i,
@@ -1228,16 +1255,32 @@ const ACC_WORDS = [
   'handleiding(?:en)?', 'gebruiksaanwijzing', '[\\p{L}]*anleitung(?:en)?', 'manual(?:s|er|e)?(?! focus)', 'libretto', 'istruzioni', 'instructions?', 'instruktion[\\p{L}]*', 'handbook', 'handbuch', "mode d['’]emploi", 'brochures?', 'broschüren?', '[\\p{L}]*prospekt', 'folder', 'katalog', 'catalog(?:ue|us|o)?', '(?:[\\p{L}]+-)?buch', '(?:foto(?:grafie)?)?boek(?:je|en)?', 'books?', 'knihy?', 'libro', 'livre', 'revue', 'poster', 'advertisement', 'fascicule', 'documentatie', 'quadr(?:o|etto)', 'calamita',
   // 握把、過片、閃燈、其他零組件
   '[\\p{L}]*griff', 'handgreep', '(?:hand ?)?grip', 'poignée', 'impugnatura', '(?:rapid ?)?winder', '[\\p{L}]*blitz(?:gerät)?', 'flash', 'flitser', 'rückwand', 'achterwand', 'drahtauslöser', 'draadontspanner', 'cable release', '[\\p{L}]*adapter[\\p{L}]*', 'adattatore', 'statief', 'stativ', 'tripod', 'treppiede', '(?:korrektur|korrektions)linse', 'sucherlupe', 'objektivhalter', 'lens holder', 'ladegerät', 'oplader', 'charger', 'rolleikin', 'filmmagazin', 'scatola', 'boîte', '(?:lege )?doos',
+  // 增距鏡、紀念品、雜誌、店面陳列
+  '(?:auto )?tele-?(?:plus|[ck]onverter)', 't[ée]l[ée]convertisseur', 'moltiplicatore', 'modulo gps', 'gps ?modul[e]?', 'porta-?chaves', 'portachiavi', 'llavero', 'porte-?cl[ée]s?', 'sleutelhanger', 'schlüsselanhänger', 'key ?(?:chain|ring)s?', 'nyckelring', 'nøglering', 'pins?', 'badge', 'zeitschrift(?:en)?', 'tijdschrift(?:en)?', 'rivist[ae]', 'revista', '[\\p{L}]*aufsteller', 'shop display',
   'zubehör', 'accessoires?', 'accessori', 'accessories', 'toebehoren', 'tilbehør', 'tillbehör', 'příslušenství',
 ];
-const ACC_RE = new RegExp('(?<![\\p{L}\\d])(?:' + ACC_WORDS.join('|') + ')(?![\\p{L}\\d])', 'iu');
+const wordRe = list => new RegExp('(?<![\\p{L}\\d])(?:' + list.join('|') + ')(?![\\p{L}\\d])', 'iu');
+const ACC_RE = wordRe(ACC_WORDS);
+// 片匣、觀景窗、對焦屏、蛇腹：單賣是配件，但整台相機的標題也常寫到。
+// 標題裡沒有機身、鏡頭、焦距這類字才當成配件
+const PART_WORDS = [
+  '[\\p{L}]*maga[sz]in[es]?', '[\\p{L}]*maga[sz]ij?n(?:en)?', 'maga(?:zz|s)in[oi]', 'film ?backs?', 'polaroid', 'polaplus', 'dorso', 'dos porte-?film',
+  '(?:penta)?prism[ae]?', 'prisma?sucher', 'prismensucher', '(?:view ?|(?<!range ?))finder', 'lichtschacht[\\p{L}]*', '[\\p{L}]*sucher', 'viseur', 'mirino', 'pozzetto', 'oculare', 'zoeker(?:schacht)?', 'waist ?level',
+  'focus(?:s)?ing screens?', 'mattscheibe[n]?', 'einstellscheibe[n]?', 'matglas', 'd[ée]poli', 'schermo di messa a fuoco', 'fokuseringsskiva', 'tähyslasi',
+  'balgen[\\p{L}]*', 'balg', 'bellows?', 'soffietto', 'soufflet', 'zwischenring[e]?', 'tussenring(?:en)?', 'extension tubes?', 'converter', 'konverter',
+];
+const PART_ACC_RE = wordRe(PART_WORDS);
+const WHOLE_RE = /\d ?mm(?!\p{L})|(?<!\p{L})f ?[\/:]? ?\d[.,]\d|0[.,](?:58|72|85)|(?<!\p{L})(?:[\p{L}-]*[ck]amera|c[âa]mara|appareil|body|gehäuse|corpo|bo[îi]tier|set|kit|[\p{L}]*obje[ck]?t+i(?:v|f|vo|vi|ve|ven|fs|efs?|even)|lens(?:es)?|lenzen|planar|distagon|sonnar|tessar|xenotar|sekor|summicron|elmar(?:it)?|summilux)(?!\p{L})/iu;
 // 配件字詞前面有「＋、附、含、和」這類字：是商品附贈的（相機＋皮套），不是單賣配件
-const WITH_RE = /\s[+&]|\+\s|(?<!\p{L})(?:met|mit|m\/|with|w\/|incl\.?|inclusief|inclusive|inkl\.?|und|en|and|avec|et|con|e|ed|più|y|med|og|och|samt|sekä|ja|plus|zzgl\.?|s|komplet\p{L}*|complet\p{L}*|completa|set|sada)(?!\p{L})/iu;
+const WITH_RE = /\s[+&]|\+\s|(?<!\p{L})(?:met|mit|m\/|with|w\/|incl\.?|inclusief|inclusive|inkl\.?|und|en|and|avec|et|con|ed|più|med|og|och|samt|sekä|ja|plus|zzgl\.?|komplet\p{L}*|complet\p{L}*|completa|set|sada)(?!\p{L})/iu;
+// 義文 e、西文 y、捷克文 s、德文縮寫 m 和 u（和、附）只認小寫，不然「3.5 E」「Pro S」這種型號會被當成「附贈」
+const WITH1_RE = /(?<![\p{L}\d.,\/])[eysmu](?=\s+[\p{L}\d])/u;
 const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export function accessoryTest(query) {
   const words = String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
   // 本來就在找配件（例如「rolleiflex tas」）：不用分
   if (!words.length || ACC_RE.test(query)) return () => false;
+  const findPart = !PART_ACC_RE.test(query);
   const w0 = words.find(w => w.length >= 3);
   const full = queryTest(query);
   // 「給 Rolleiflex 用」：für / voor / for / pour / per … 後面不遠就是搜尋的字（「給收藏家」「出售」不算）
@@ -1245,10 +1288,10 @@ export function accessoryTest(query) {
   return title => {
     const t = String(title || '');
     if (forRe?.test(t)) return true;
-    const m = t.match(ACC_RE);
+    const m = t.match(ACC_RE) || (findPart && !WHOLE_RE.test(t) && t.match(PART_ACC_RE));
     if (!m) return false;
     const before = t.slice(0, m.index);
-    if (WITH_RE.test(before)) return false;
+    if (WITH_RE.test(before) || WITH1_RE.test(before)) return false;
     // 「Rolleiflex 3.5F, Tasche」：逗號前面已經是完整的商品，後面是附的
     const comma = before.lastIndexOf(',');
     return !(comma > 0 && full(before.slice(0, comma)));
@@ -1263,7 +1306,9 @@ export function accessoryIds(items, query) {
   const ids = new Set(acc.map(i => i.id));
   const a = acc.map(eligiblePrice).filter(p => p != null);
   const rest = items.filter(i => !ids.has(i.id)).map(eligiblePrice).filter(p => p != null);
-  if (rest.length < 5 || (a.length && median(a) >= median(rest) * 0.5)) return new Set();
+  // 其他商品太少，比不出價格：配件沒有比其他商品多，才相信標題
+  if (rest.length < 5) return acc.length <= items.length - acc.length ? ids : new Set();
+  if (a.length && median(a) >= median(rest) * 0.5) return new Set();
   return ids;
 }
 // 去掉配件（記行情紀錄用）
@@ -1541,6 +1586,39 @@ export function catchUp(seen, since) {
   };
 }
 
+// ---------- 追蹤：各平台的讀取紀錄 ----------
+// 每個平台分開記：上次成功讀到的時間、連續失敗幾次、最近一次「新商品太多沒讀完」
+export function updateStat(prev = {}, status = {}) {
+  const t = Date.now(), out = { ...prev };
+  for (const [k, st] of Object.entries(status)) {
+    const p = prev[k] || {};
+    if (st.ok) out[k] = { ok: t, fails: 0, ...(st.short ? { gapAt: t, gapN: st.count } : p.gapAt ? { gapAt: p.gapAt, gapN: p.gapN } : {}) };
+    else out[k] = { ...p, fails: (p.fails || 0) + 1, error: st.error || '' };
+  }
+  return out;
+}
+
+// 第一次讀到某個平台的商品（加入追蹤時那個平台讀不到，或當時一件都沒有）：
+// 原本就在架上的只記錄，加入追蹤之後才上架的要列出來。回傳這個平台的商品裡哪些算新上架。
+const FIRST_READ_MAX = 7 * 86400e3;
+export async function firstReadNew(w, items, src, now = Date.now()) {
+  // 追蹤的編號就是建立時間；改過分類關鍵字的從改的時候算起
+  const made = parseInt(w.id, 36);
+  const born = w.seedAt || (made > 1.6e12 && made <= now ? made : 0);
+  if (!born || !items.length) return [];
+  // 以前讀得到、只是一件都沒有：現在出現的都是新的
+  const wasEmpty = w.srcStat?.[src]?.ok > 0;
+  const since = wasEmpty ? born : Math.max(born, now - FIRST_READ_MAX);
+  if (src === 'vinted') {
+    const floor = await vintedIdAt(since, Math.max(...items.map(i => i.vintedId || 0)));
+    return items.filter(i => i.vintedId >= floor);
+  }
+  // 以前一件都沒有：有些平台只給日期，建立當天的也算
+  if (wasEmpty) return items.filter(i => !i.ts || i.ts >= new Date(born).setHours(0, 0, 0, 0));
+  // 改關鍵字時，只有日期的平台（Bazoš）今天的商品分不出改之前還是之後，不算新的
+  return items.filter(i => i.ts && (i.dayOnly && w.seedAt ? i.ts - 86400e3 : i.ts) >= since);
+}
+
 // 同時跑多個工作（一個工作 = 一個平台 × 一個關鍵字），個別失敗不影響其他。
 // 工作：{ id, src, fetch(page), tag }；tag 會變成商品的 matchedQuery。
 // opts.start：{ 工作 id: 從第幾頁開始 }（載入更多時用）；opts.pages：每個工作抓幾頁（預設看平台設定）
@@ -1587,7 +1665,7 @@ async function runTasks(tasks, onProgress, opts = {}) {
   return { items: items.filter(it => !seen.has(it.id) && seen.add(it.id)), errors, paging, status };
 }
 
-const searchOpts = o => ({ price: o?.price, used: o?.used, background: o?.background, isStale: o?.isStale });
+const searchOpts = o => ({ price: o?.price, used: o?.used, background: o?.background, isStale: o?.isStale, fresh: o?.fresh });
 // 沒指定平台（undefined）才用預設；明確給空陣列就是「沒有平台」
 const pickKeys = keys => (Array.isArray(keys) ? keys : DEFAULT_SOURCES).filter(k => SOURCES[k]);
 

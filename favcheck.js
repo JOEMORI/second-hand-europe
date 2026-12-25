@@ -117,10 +117,13 @@ export function pagePrice(html) {
 export async function listingCheck(url) {
   let res;
   try {
-    res = await fetch(url, { credentials: 'include', redirect: 'follow', signal: AbortSignal.timeout(15000) });
+    // Vinted 的商品頁不用登入就看得到；帶著過期的登入狀態反而會被轉到別頁，看不出賣掉了沒
+    const credentials = /^https:\/\/www\.vinted\./.test(url) ? 'omit' : 'include';
+    res = await fetch(url, { credentials, redirect: 'follow', signal: AbortSignal.timeout(15000) });
   } catch { return { status: 'unknown' }; }
   if (res.status === 404 || res.status === 410) return { status: 'gone' };
   if (!res.ok) return { status: 'unknown' };
+  if (/session-refresh/.test(res.url)) return { status: 'unknown' };
   const key = listingKey(url);
   if (res.redirected && key && !res.url.includes(key)) {
     // 被轉到登入、同意或驗證頁，不代表下架

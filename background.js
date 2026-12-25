@@ -1,4 +1,4 @@
-import { applyFilters, computeDeals, CATEGORIES, SOURCES, fmt, histKey, histRef, addToHist, pruneHist, sortNewest, mainItems } from './sources.js';
+import { applyFilters, computeDeals, CATEGORIES, SOURCES, fmt, histKey, histRef, addToHist, pruneHist, sortNewest, mainItems, updateStat, firstReadNew } from './sources.js';
 import { T, tr, i18nReady, getLang, setLang } from './i18n.js';
 import { checkFavorites } from './favcheck.js';
 import { autoBackup } from './backup.js';
@@ -162,17 +162,6 @@ function checkWatches() {
   return checking;
 }
 
-// 每個平台分開記：上次成功讀到的時間、連續失敗幾次、最近一次「新商品太多沒讀完」。
-// 失敗一兩次多半是暫時的，追蹤清單上連續 3 次才顯示。
-function updateStat(prev = {}, status = {}) {
-  const t = Date.now(), out = { ...prev };
-  for (const [k, st] of Object.entries(status)) {
-    const p = prev[k] || {};
-    if (st.ok) out[k] = { ok: t, fails: 0, ...(st.short ? { gapAt: t, gapN: st.count } : p.gapAt ? { gapAt: p.gapAt, gapN: p.gapN } : {}) };
-    else out[k] = { ...p, fails: (p.fails || 0) + 1, error: st.error || '' };
-  }
-  return out;
-}
 const NEW_MAX = 500;   // 「新上架」最多留幾件
 
 async function runCheck() {
@@ -211,10 +200,17 @@ async function runCheck() {
       const flags = w.multi || w.category ? {} : computeDeals(filtered, dealThreshold, histRef(priceHist[hk]), w.query).flags;
       if (!w.multi && !w.category && !w.min && !w.max) histAdd[hk] = [...(histAdd[hk] || []), ...mainItems(filtered, w.query)];
       const seen = new Set(w.seen || []);
-      // 還沒記錄過現有商品的平台（建立追蹤時讀取失敗、或關鍵字剛改過）：這次只記錄，不通知
+      // 還沒記錄過現有商品的平台（建立追蹤時讀取失敗或一件都沒有、關鍵字剛改過）：
+      // 原本就在架上的只記錄；加入追蹤之後才上架的照樣列出來
       const seeded = Array.isArray(w.seededNames) ? new Set(w.seededNames) : null;
+      const first = new Set();
+      if (seeded) for (const k of srcKeys) {
+        const name = SOURCES[k]?.name;
+        if (!name || seeded.has(name)) continue;
+        for (const it of await firstReadNew(w, items.filter(i => i.source === name), k)) first.add(it.id);
+      }
       const fresh = filtered
-        .filter(it => !it.stale && !seen.has(it.id) && (!seeded || seeded.has(it.source)))
+        .filter(it => !it.stale && !seen.has(it.id) && (!seeded || seeded.has(it.source) || first.has(it.id)))
         .map(it => (flags[it.id] ? { ...it, deal: flags[it.id] } : it));
       if (seeded) { items.forEach(it => seeded.add(it.source)); w.seededNames = [...seeded]; }
       // 這次結果裡的商品（包括被過濾掉的）都移到清單最後，裁切舊紀錄時才不會被當成新上架再通知一次
@@ -243,7 +239,8 @@ async function runCheck() {
     if (!r) return w;
     const out = { ...w, seen: r.seen, lastChecked: r.lastChecked, lastError: r.lastError, srcStat: r.srcStat };
     // 檢查期間你改了自訂分類的關鍵字（seededNames 被清空）：保留你的修改，下次重新記錄
-    if (JSON.stringify(w.seededNames ?? null) === startSeeded[w.id] && r.seededNames !== undefined) out.seededNames = r.seededNames;
+    if (JSON.stringify(w.seededNames ?? null) !== startSeeded[w.id]) out.srcStat = w.srcStat;
+    else if (r.seededNames !== undefined) out.seededNames = r.seededNames;
     return out;
   });
   // 一次補回很多時留最新的，不要讓第一個追蹤佔滿

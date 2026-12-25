@@ -4,7 +4,7 @@ import {
   searchAll, searchMulti, browseAll, applyFilters, computeDeals, computeBrowseFlags, sortNewest, cmpPrice, fmt,
   LINK_SITES, SOURCES, DEFAULT_SOURCES, CATEGORIES, CATALOG, catGroup, STARTER_CATS, LEGACY_CATS,
   REGIONS, regionOf, countryRank, countryName, catSources, taskSource, catHow, parseWords, checkBids, vintedCond,
-  mergeDupes, histKey, histRef, addToHist, pruneHist, HIST_DAYS, shipEstimate, SHIP_HOMES, siteHost, mainItems, cardPhoto,
+  mergeDupes, histKey, histRef, addToHist, pruneHist, HIST_DAYS, shipEstimate, SHIP_HOMES, siteHost, mainItems, accessoryIds, cardPhoto, updateStat,
 } from './sources.js';
 import { T, tr, i18nReady, translateDom, locale, getLang, relTime } from './i18n.js';
 import { checkFavorites, restoreFavorite, clearSold } from './favcheck.js';
@@ -238,7 +238,8 @@ async function runSearch(override, { stay = false } = {}) {
     renderStatus();
   };
   // isStale：你已經開始了新的搜尋時，舊的這次就不用再讀了（不開框架、不開視窗）
-  const opts = { price: priceOf(v), used: v.used, isStale: () => state.gen !== gen };
+  // fresh：自己按的搜尋不用 5 分鐘內的舊結果，剛上架的才看得到；改價格等條件時（stay）可以重用
+  const opts = { price: priceOf(v), used: v.used, fresh: !stay, isStale: () => state.gen !== gen };
   let res;
   if (v.multi) res = await searchMulti(subs, onProgress, opts);
   else if (cat) res = await browseAll(cat, v.sources, onProgress, { ...opts, q: v.query });
@@ -1159,9 +1160,11 @@ async function addFromPicker(c) {
 }
 
 // 點分類卡片：換分類時清掉分類內的關鍵字
+// 再點一次同一個分類：重新讀最新的
 function pickCat(key) {
-  if (bState.cat !== key) setBrowseQuery('');
-  startBrowse(key);
+  const again = bState.cat === key;
+  if (!again) setBrowseQuery('');
+  startBrowse(key, null, again);
 }
 
 // 分類裡的關鍵字（選填）
@@ -1173,7 +1176,7 @@ function setBrowseQuery(q) {
 $('bSearch').addEventListener('submit', e => {
   e.preventDefault();
   setBrowseQuery($('bQ').value.trim());
-  if (bState.cat) startBrowse(bState.cat);
+  if (bState.cat) startBrowse(bState.cat, null, true);
 });
 $('bQClear').addEventListener('click', () => {
   setBrowseQuery('');
@@ -1219,8 +1222,8 @@ $('catEditor').addEventListener('submit', async e => {
   // 追蹤中的同一個分類也改用新的關鍵字
   const { watches = [] } = await store.get('watches');
   if (watches.some(w => w.category === key)) {
-    // 關鍵字變了：下次檢查時把新關鍵字搜到的現有商品當成已看過，不要一次通知一大堆
-    await store.set({ watches: watches.map(w => (w.category === key ? { ...w, customCat: { name, words, exclude: cat.exclude }, seededNames: [] } : w)) });
+    // 關鍵字變了：下次檢查時把新關鍵字搜到的現有商品當成已看過，不要一次通知一大堆；現在起才上架的照樣通知
+    await store.set({ watches: watches.map(w => (w.category === key ? { ...w, customCat: { name, words, exclude: cat.exclude }, seededNames: [], srcStat: {}, seedAt: Date.now() } : w)) });
   }
   closeCatEditor();
   if (key !== bState.cat) setBrowseQuery('');
@@ -1239,8 +1242,8 @@ function catExclude() {
   return [bState.catObj?.exclude, $('exclude').value.trim()].filter(Boolean).join(', ');
 }
 
-// key：分類代號；fallback：找不到時用的分類物件（追蹤清單裡已刪除的自訂分類）
-async function startBrowse(key, fallback) {
+// key：分類代號；fallback：找不到時用的分類物件（追蹤清單裡已刪除的自訂分類）；fresh：不用 5 分鐘內的舊結果
+async function startBrowse(key, fallback, fresh = false) {
   if (!state.selected.length) { flash($('catList'), T`請在上方至少選一個平台`); return; }
   const cat = findCat(key) || fallback;
   if (!cat) return;
@@ -1266,10 +1269,10 @@ async function startBrowse(key, fallback) {
   $('bWatch').hidden = false;
   $('bEmpty').hidden = true;
   $('bResults').replaceChildren(...skeletons(10));
-  await loadBrowse(keys, {});
+  await loadBrowse(keys, {}, fresh);
 }
 
-async function loadBrowse(keys, start) {
+async function loadBrowse(keys, start, fresh = false) {
   if (bState.loading) return;
   bState.loading = true;
   const gen = bState.gen;
@@ -1281,7 +1284,7 @@ async function loadBrowse(keys, start) {
     if (bState.gen !== gen) return;
     bState.progress[k] = p;
     renderBrowseStatus();
-  }, { price: browsePrice(), start, q: bState.q, isStale: () => bState.gen !== gen });
+  }, { price: browsePrice(), start, q: bState.q, fresh, isStale: () => bState.gen !== gen });
   if (bState.gen !== gen) return; // 中途換了分類或價格
   bState.loading = false;
   $('bMoreLoading').hidden = true;
@@ -1453,7 +1456,7 @@ async function addBrowseWatch(seed) {
   const same = w => w.category === cat.key && (w.catQuery || '') === catQuery && (w.min || '') === min && (w.max || '') === max && [...(w.sources || [])].sort().join() === [...sources].sort().join();
   if ((await store.get('watches')).watches?.some(same)) { flash(btn, T`已經在追蹤了`); return; }
   btn.disabled = true;
-  const { items, errors } = seed || await browseAll(cat, sources, null, { price: { min, max }, pages: 1, q: catQuery });
+  const res = seed || await browseAll(cat, sources, null, { price: { min, max }, pages: 1, q: catQuery });
   // 搜尋要花一點時間，期間清單可能有變：搜完再讀最新的清單
   const { watches = [] } = await store.get('watches');
   if (watches.some(same)) { btn.disabled = false; flash(btn, T`已經在追蹤了`); return; }
@@ -1465,10 +1468,7 @@ async function addBrowseWatch(seed) {
     customCat: cat.custom ? { name: cat.name, words: cat.words, exclude: cat.exclude } : undefined,
     sources,
     min, max, exclude, strict: false, shipOnly,
-    seen: items.map(i => i.id),
-    seededNames: [...new Set(items.map(i => i.source))],
-    lastChecked: Date.now(),
-    lastError: errors.join(' / '),
+    ...firstSeen(res),
   });
   await store.set({ watches });
   btn.disabled = false;
@@ -1484,6 +1484,15 @@ $('dealThreshold').addEventListener('change', e => {
 });
 
 // ---------- 追蹤 ----------
+// 加入追蹤時的起點。seededNames：已經記下現有商品的平台；讀取失敗或一件都沒有的不在裡面，
+// 之後第一次讀到時，只列出加入追蹤之後才上架的（background.js）。srcStat：各平台讀取紀錄
+const firstSeen = ({ items, errors, status }) => ({
+  seen: items.map(i => i.id),
+  seededNames: [...new Set(items.map(i => i.source))],
+  srcStat: updateStat({}, status),
+  lastChecked: Date.now(),
+  lastError: status ? '' : errors.join(' / '),
+});
 $('watchBtn').addEventListener('click', async () => {
   const v = formValues();
   if (!v.query) { $('q').focus(); return; }
@@ -1498,7 +1507,7 @@ $('watchBtn').addEventListener('click', async () => {
       (w.min || '') === v.min && (w.max || '') === v.max && [...(w.sources || [])].sort().join() === [...sources].sort().join();
     if ((await store.get('watches')).watches?.some(sameCat)) { flash(btn, T`已經在追蹤了`); return; }
     btn.disabled = true;
-    const { items, errors } = await browseAll(cat, sources, null, { price: priceOf(v), pages: 1, q: v.query });
+    const res = await browseAll(cat, sources, null, { price: priceOf(v), pages: 1, q: v.query });
     const { watches = [] } = await store.get('watches');
     if (watches.some(sameCat)) { btn.disabled = false; flash(btn, T`已經在追蹤了`); return; }
     watches.push({
@@ -1507,7 +1516,7 @@ $('watchBtn').addEventListener('click', async () => {
       category: cat.key, catQuery: v.query,
       customCat: cat.custom ? { name: cat.name, words: cat.words, exclude: cat.exclude } : undefined,
       sources, min: v.min, max: v.max, exclude: [cat.exclude, v.exclude].filter(Boolean).join(', '), strict: v.strict, shipOnly: v.shipOnly,
-      seen: items.map(i => i.id), seededNames: [...new Set(items.map(i => i.source))], lastChecked: Date.now(), lastError: errors.join(' / '),
+      ...firstSeen(res),
     });
     await store.set({ watches });
     btn.disabled = false;
@@ -1519,12 +1528,11 @@ $('watchBtn').addEventListener('click', async () => {
   if ((await store.get('watches')).watches?.some(sameWatch)) { flash(btn, T`已經在追蹤了`); return; }
   btn.disabled = true;
   // 先搜一次，把目前已有的商品記為「看過」，之後只通知真正新上架的
-  const { items, errors } = await searchAll(v.query, v.sources, null, { price: priceOf(v), used: v.used, pages: 1 });
+  const res = await searchAll(v.query, v.sources, null, { price: priceOf(v), used: v.used, pages: 1 });
   const { watches = [] } = await store.get('watches');
   if (watches.some(sameWatch)) { btn.disabled = false; flash(btn, T`已經在追蹤了`); return; }
-  // seededNames：已經記下現有商品的平台。建立時讀取失敗的平台，之後第一次讀到時只記錄、不通知
   const { cat: _c, ...vw } = v;
-  watches.push({ id: Date.now().toString(36), ...vw, seen: items.map(i => i.id), seededNames: [...new Set(items.map(i => i.source))], lastChecked: Date.now(), lastError: errors.join(' / ') });
+  watches.push({ id: Date.now().toString(36), ...vw, ...firstSeen(res) });
   await store.set({ watches });
   btn.disabled = false;
   flash(btn, T`已加入追蹤`);
@@ -1541,8 +1549,10 @@ function watchLabel(w) {
   return w.query;
 }
 
-// 追蹤的平台連續 3 次讀不到才提示（一兩次多半是暫時的），附上打開網站的按鈕；
-// 新商品多到沒讀完的，註明 24 小時
+// 追蹤的平台連續 3 次讀不到才用紅字提示，附上打開網站的按鈕；一兩次多半是暫時的，
+// 只在「上次檢查」後面註明哪個平台沒讀到。新商品多到沒讀完的，註明 24 小時
+const missedNow = w => Object.entries(w.srcStat || {}).filter(([k, st]) => SOURCES[k] && st.fails > 0 && st.fails < FAILS_SHOWN).map(([k]) => SOURCES[k].name);
+const nameList = a => a.join(getLang() === 'en' ? ', ' : '、');
 const FAILS_SHOWN = 3;
 const shortTime = ts => new Date(ts).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' });
 function watchNotes(w) {
@@ -1573,12 +1583,14 @@ async function renderWatches() {
   list.replaceChildren(...watches.map(w => {
     const price = w.min || w.max ? `€${w.min || 0} – ${w.max ? '€' + w.max : T`不限`}` : T`價格不限`;
     const checked = w.lastChecked ? new Date(w.lastChecked).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' }) : T`尚未檢查`;
+    const missed = missedNow(w);
+    const last = T`上次檢查 ${checked}` + (missed.length ? T`（${nameList(missed)} 沒讀到）` : '');
     return el('div', { class: 'watch' + (w.paused ? ' paused' : '') },
       el('div', { class: 'info' },
         el('div', { class: 'head' }, el('strong', {}, watchLabel(w)), w.paused ? el('span', { class: 'badge' }, T`已暫停`) : null),
         el('div', { class: 'srcs' }, (w.sources || []).map(k => SOURCES[k] && el('span', { class: 'tag inline', style: `--c:${SOURCES[k].color}` }, SOURCES[k].name))),
         w.multi ? el('div', { class: 'meta' }, T`字詞：${w.multi.map(s => s.query).join(', ')}`) : null,
-        el('div', { class: 'meta' }, [price, w.exclude ? T`排除：${w.exclude}` : '', w.strict ? T`標題須含關鍵字` : '', w.shipOnly ? T`隱藏只能面交` : '', T`上次檢查 ${checked}`].filter(Boolean).join(' · ')),
+        el('div', { class: 'meta' }, [price, w.exclude ? T`排除：${w.exclude}` : '', w.strict ? T`標題須含關鍵字` : '', w.shipOnly ? T`隱藏只能面交` : '', last].filter(Boolean).join(' · ')),
         ...watchNotes(w),
         w.lastError ? el('div', { class: 'errors' }, w.lastError) : null,
       ),
@@ -1593,7 +1605,7 @@ async function renderWatches() {
               setBrowseQuery(w.catQuery || '');
               renderPricePresets();
               showTab('browse');
-              startBrowse(w.category, w.customCat && { ...w.customCat, key: w.category, custom: true });
+              startBrowse(w.category, w.customCat && { ...w.customCat, key: w.category, custom: true }, true);
             }
             else if (w.multi) runSearch({ multi: w.multi, min: w.min, max: w.max, exclude: w.exclude, strict: false, naive: true });
             else { fillForm(w); runSearch(); }
@@ -1644,7 +1656,7 @@ $('checkNow').addEventListener('click', async () => {
   btn.textContent = r?.found ? T`找到 ${r.found} 件新上架` : T`沒有新上架`;
   // 自己按的檢查：有平台沒讀到就馬上說，不用等連續 3 次
   const failed = r?.failed || [];
-  if (failed.length) btn.textContent += failed.length > 2 ? T`（${failed.length} 個平台沒讀到）` : T`（${failed.join(getLang() === 'en' ? ', ' : '、')} 沒讀到）`;
+  if (failed.length) btn.textContent += failed.length > 2 ? T`（${failed.length} 個平台沒讀到）` : T`（${nameList(failed)} 沒讀到）`;
   clearTimeout(btn._resetTimer);
   btn._resetTimer = setTimeout(() => { btn.textContent = T`立即檢查`; }, failed.length ? 6000 : 2500);
   renderWatches();
@@ -1652,9 +1664,16 @@ $('checkNow').addEventListener('click', async () => {
 });
 
 // ---------- 新上架 ----------
+// 標示是檢查當時算的。配件的判斷後來改進過，之前誤標「低於行情」的配件在這裡拿掉
+function cleanDeals(items) {
+  const byQuery = new Map(), drop = new Set();
+  for (const i of items) byQuery.set(i.query, [...(byQuery.get(i.query) || []), i]);
+  for (const [q, list] of byQuery) if (list.some(i => i.deal)) for (const id of accessoryIds(list, q)) drop.add(id);
+  return items.map(i => (i.deal && i.deal.kind !== 'parts' && drop.has(i.id) ? { ...i, deal: undefined } : i));
+}
 async function renderNew(markViewed) {
   const { newItems: stored = [] } = await store.get('newItems');
-  const newItems = stored.filter(i => !state.hidden.has(i.id));
+  const newItems = cleanDeals(stored.filter(i => !state.hidden.has(i.id)));
   const unseen = newItems.filter(i => !i.viewed).length;
   $('newCount').textContent = unseen || '';
   if (!newItems.length) {
@@ -1703,7 +1722,7 @@ function setHome(on) {
 async function renderHome(newItems, unseen) {
   if (!newItems) {
     ({ newItems = [] } = await store.get('newItems'));
-    newItems = newItems.filter(i => !state.hidden.has(i.id));
+    newItems = cleanDeals(newItems.filter(i => !state.hidden.has(i.id)));
     unseen = newItems.filter(i => !i.viewed).length;
   }
   $('homeCount').textContent = unseen || '';
@@ -1982,7 +2001,7 @@ $('langSel').addEventListener('change', async e => {
       await store.set({ watches: watches.map(w => {
         if (!w.multi) return w;
         const { multi, query, ...rest } = w;
-        return { ...rest, category: 'naive', query: T`分類：${tr('素人賣家')}`, sources: w.sources?.length ? w.sources : [...DEFAULT_SOURCES], strict: false, seededNames: [] };
+        return { ...rest, category: 'naive', query: T`分類：${tr('素人賣家')}`, sources: w.sources?.length ? w.sources : [...DEFAULT_SOURCES], strict: false, seededNames: [], srcStat: {}, seedAt: Date.now() };
       }) });
     }
   }
