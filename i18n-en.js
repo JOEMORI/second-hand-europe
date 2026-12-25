@@ -443,4 +443,6 @@ export const EN = {
   '下載新版 v{0}': 'Download v{0}',
   // ---- v1.5.7 ----
   '＋ 加備註': '+ Add a note',
+  // ---- v1.5.8 ----
+  '只列出標題包含每個關鍵字的商品。型號寫法不同也算：500CM 找得到 500 C/M，SL-1200 找得到 SL1200。': 'Only shows listings whose title contains every keyword. Different ways of writing a model count too: 500CM finds 500 C/M, SL-1200 finds SL1200.',
 };

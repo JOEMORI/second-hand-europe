@@ -216,11 +216,53 @@ const shortDate = ts => new Date(ts).toLocaleDateString(locale(), { day: 'numeri
 
 // 標題是否含搜尋字詞之一（不分大小寫、忽略重音）。有些平台連描述一起搜，結果很雜。
 const fold = s => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+
+// ---------- 標題比對 ----------
+// 同一個型號賣家有很多種寫法：500CM / 500 C/M、SL-1200 / SL1200、2.8F / 2,8 F、kånken / kanken。
+// 逐字比對會把這些都漏掉，所以把字拆成字母和數字，中間允許空格、連字號、斜線、點、逗號。
+// 原本逐字找得到的一律保留，只會多不會少。
+const GAP = '[\\s.,/-]*';
+function wordTest(word) {
+  const raw = String(word).toLowerCase(), w = fold(word);
+  const toks = [...w.matchAll(/\d+|\p{L}+/gu)];
+  const hasNum = /\d/.test(w);
+  let re = null;
+  if (toks.length && (hasNum || toks.length > 1)) {
+    const src = toks.map((m, i) => {
+      const t = m[0], prev = toks[i - 1];
+      // 型號裡的兩個字母可能分開寫：500CM = 500 C/M
+      const part = hasNum && /^\p{L}{2}$/u.test(t) ? t[0] + '/?' + t[1] : t;
+      if (!prev) return part;
+      // 兩段都是數字：中間一定要有分隔，不然 2.8 會對到 28mm
+      if (/\d$/.test(prev[0]) && /^\d/.test(t)) {
+        const sep = w.slice(prev.index + prev[0].length, m.index);
+        return (/^[.,]$/.test(sep) ? '\\s?[.,]\\s?' : '[\\s.,/-]+') + part;
+      }
+      return GAP + part;
+    }).join('');
+    const first = toks[0][0], last = toks.at(-1)[0];
+    const head = /^\d/.test(first) ? '(?<!\\d|\\d[.,])' : '(?<!\\p{L})';
+    // 「2.8 f=80」「2.8 f/80」的 f 是焦距，不是機型 2.8F
+    const tail = /\d$/.test(last) ? '(?!\\d)' : '(?!\\p{L})' + (last === 'f' ? '(?!\\s*[=:]|\\s*/\\s*\\d|\\s*\\d{2,3}\\s*mm)' : '');
+    re = new RegExp(head + src + tail, 'u');
+  }
+  return title => {
+    const t = String(title || '');
+    if (t.toLowerCase().includes(raw)) return true;
+    const f = fold(t);
+    return f.includes(w) || !!re?.test(f);
+  };
+}
+// 標題有沒有包含搜尋的每一個字
+export function queryTest(query) {
+  const tests = String(query || '').split(/\s+/).filter(Boolean).map(wordTest);
+  return title => tests.every(f => f(title));
+}
+
+// 至少一個字對得上（給會亂塞不相關商品的平台用，例如 OLX）
 export function titleHits(title, q) {
-  const words = fold(q).split(/[\s,.;:/()+-]+/).filter(w => w.length >= 3);
-  if (!words.length) return true;
-  const t = fold(title);
-  return words.some(w => t.includes(w));
+  const words = String(q || '').split(/\s+/).filter(w => w.replace(/[^\p{L}\d]/gu, '').length >= 3);
+  return !words.length || words.some(w => wordTest(w)(title));
 }
 
 // ---------- 匯率 ----------
@@ -1197,6 +1239,7 @@ export function accessoryTest(query) {
   // 本來就在找配件（例如「rolleiflex tas」）：不用分
   if (!words.length || ACC_RE.test(query)) return () => false;
   const w0 = words.find(w => w.length >= 3);
+  const full = queryTest(query);
   // 「給 Rolleiflex 用」：für / voor / for / pour / per … 後面不遠就是搜尋的字（「給收藏家」「出售」不算）
   const forRe = w0 && new RegExp('(?<!\\p{L})(?:(?:für|fuer|voor|for|pour|per|para|pro)(?! (?:sale|parts|appassionat|collezion|collect|sammler|liebhaber|bastler|liefhebber|verzamel|amateur))|f\\.|till(?! salu)|til(?! salg)|passt an|fits)\\s.{0,20}' + escRe(w0), 'iu');
   return title => {
@@ -1208,7 +1251,7 @@ export function accessoryTest(query) {
     if (WITH_RE.test(before)) return false;
     // 「Rolleiflex 3.5F, Tasche」：逗號前面已經是完整的商品，後面是附的
     const comma = before.lastIndexOf(',');
-    return !(comma > 0 && words.every(w => before.slice(0, comma).toLowerCase().includes(w)));
+    return !(comma > 0 && full(before.slice(0, comma)));
   };
 }
 // 這批商品裡哪些是配件（回傳編號）。有些搜尋的商品本身就是包包、背帶（例如 Freitag）：
@@ -1413,7 +1456,7 @@ export function computeBrowseFlags(items) {
 // ---------- 共用 ----------
 export function applyFilters(items, { query, min, max, exclude, strict, shipOnly }) {
   const words = (exclude || '').split(/[,，]/).map(w => w.trim().toLowerCase()).filter(Boolean);
-  const must = strict ? (query || '').toLowerCase().split(/\s+/).filter(Boolean) : [];
+  const hit = strict && query ? queryTest(query) : null;
   return items.filter(it => {
     // 價格未定的（出價、可議價）不知道會落在哪裡，價格篩選時保留
     const unknown = it.price == null && it.openPrice;
@@ -1421,7 +1464,7 @@ export function applyFilters(items, { query, min, max, exclude, strict, shipOnly
     if (max != null && max !== '' && !unknown && (it.price == null || it.price > Number(max))) return false;
     if (shipOnly && it.shipping === 'no') return false;
     const t = it.title.toLowerCase();
-    if (must.some(w => !t.includes(w))) return false;
+    if (hit && !hit(it.title)) return false;
     return !words.some(w => t.includes(w));
   });
 }
