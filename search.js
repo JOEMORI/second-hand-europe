@@ -9,7 +9,8 @@ import {
 import { T, tr, i18nReady, translateDom, locale, getLang, relTime } from './i18n.js';
 import { checkFavorites, restoreFavorite, clearSold } from './favcheck.js';
 import { BACKUP_KEYS, autoBackup } from './backup.js';
-import { checkUpdate, availableUpdate, currentVersion } from './update.js';
+import { checkUpdate, availableUpdate, waitingVersion, currentVersion, ZIP_URL, LOG_URL } from './update.js';
+import { updateNow, applyWaiting, savedFolder, granted, allowAuto, canPick } from './self-update.js';
 
 const $ = id => document.getElementById(id);
 const store = chrome.storage.local;
@@ -1771,18 +1772,88 @@ async function renderHistInfo() {
 }
 $('settingsBtn').addEventListener('click', () => { if (!$('settingsPanel').hidden) { renderHistInfo(); renderHiddenInfo(); renderBackupInfo(); renderUpdate(); } });
 
-// 版本、新版本提示
+// ---------- 版本、更新 ----------
+// 有新版時最上面出現一條提示，按「現在更新」就換好檔案、重新打開；設定裡也有按鈕
+const upd = { busy: false, msg: '', failed: false };
 async function renderUpdate() {
+  if (upd.busy) return;
+  const [info, waiting, { updated, updHide, autoUpdate = true }] = await Promise.all([availableUpdate(), waitingVersion(), store.get(['updated', 'updHide', 'autoUpdate'])]);
+  const v = waiting || info?.version;
   $('verInfo').textContent = 'v' + currentVersion();
-  const u = await availableUpdate();
-  $('updLink').hidden = !u;
-  $('settingsBtn').classList.toggle('has-update', !!u);
-  $('gearNote').textContent = u ? T`有新版本` : T`搜尋・備份・語言`;
-  if (u) {
-    $('updLink').href = u.url;
-    $('updLink').textContent = T`下載新版 v${u.tag}`;
-  }
+  $('autoUpdate').checked = autoUpdate;
+  $('settingsBtn').classList.toggle('has-update', !!v);
+  $('gearNote').textContent = v ? T`有新版本` : T`搜尋・備份・語言`;
+  $('updBtn').textContent = v ? T`更新到 v${v}` : T`檢查更新`;
+  $('updBtn').className = v ? 'primary small' : 'ghost small';
+  const dir = await savedFolder();
+  const bar = $('updBar'), note = u => (getLang() === 'en' ? u?.en : u?.zh) || '';
+  if (v && (updHide !== v || upd.msg)) {
+    const ok = waiting || (dir && await granted(dir));
+    const hint = upd.msg || (ok ? '' : !canPick() ? T`這個瀏覽器不能從插件更新，請手動下載後覆蓋原本的資料夾`
+      : !dir ? T`第一次要選插件的資料夾，就是裝插件時選的那一個。Chrome 問能不能修改檔案時選允許。`
+      : T`Chrome 會問能不能修改檔案，選「每次造訪都允許」，以後就會自己更新。`);
+    bar.replaceChildren(...[
+      el('div', { class: 'upd-text' },
+        el('p', {}, el('b', {}, waiting ? T`新版 v${v} 已經放好，重新載入就能用` : T`有新版 v${v}`), info?.version === v && note(info) ? el('span', {}, note(info)) : null),
+        hint ? el('p', { class: 'upd-hint' + (upd.failed ? ' bad' : ''), role: 'status' }, hint) : null),
+      !waiting && (upd.failed || !canPick()) ? el('a', { class: 'upd-link', href: ZIP_URL, target: '_blank', rel: 'noopener' }, T`手動下載`) : null,
+      waiting || canPick() ? el('button', { type: 'button', class: 'primary small', id: 'updGo', onclick: runUpdate }, waiting ? T`重新載入` : T`現在更新`) : null,
+      el('button', { type: 'button', class: 'ghost small', onclick: async () => { upd.msg = ''; upd.failed = false; await store.set({ updHide: v }); renderUpdate(); } }, T`稍後`),
+    ].filter(Boolean));
+    bar.hidden = false;
+  } else if (updated?.version === currentVersion()) {
+    // 選過資料夾，但 Chrome 還沒長期允許：多一個按鈕，按一下以後就會自己更新
+    const ask = autoUpdate && dir && !await granted(dir);
+    bar.replaceChildren(...[
+      el('div', { class: 'upd-text' },
+        el('p', {}, el('b', {}, updated.auto ? T`已自動更新到 v${updated.version}` : T`已更新到 v${updated.version}`), note(updated) ? el('span', {}, note(updated)) : null),
+        ask ? el('p', { class: 'upd-hint' }, T`想要以後自己更新，按右邊的按鈕，Chrome 詢問時選「每次造訪都允許」。`) : null),
+      el('a', { class: 'upd-link', href: LOG_URL, target: '_blank', rel: 'noopener' }, T`更新內容`),
+      ask ? el('button', { type: 'button', class: 'primary small', id: 'updAuto', onclick: async () => { await allowAuto(); renderUpdate(); } }, T`以後自動更新`) : null,
+      el('button', { type: 'button', class: 'ghost small', onclick: async () => { await chrome.storage.local.remove('updated'); renderUpdate(); } }, T`知道了`),
+    ].filter(Boolean));
+    bar.hidden = false;
+  } else bar.hidden = true;
 }
+async function runUpdate() {
+  if (upd.busy) return;
+  upd.busy = true; upd.msg = ''; upd.failed = false;
+  const btns = [$('updBtn'), $('updGo')].filter(Boolean);
+  btns.forEach(b => { b.disabled = true; });
+  const say = t => btns.forEach(b => { b.textContent = t; });
+  try {
+    const w = await waitingVersion();
+    if (w) await applyWaiting(w); else await updateNow(say);
+    say(T`重新打開中…`);
+    return;   // 插件重新載入，這個頁面會關掉
+  } catch (e) {
+    upd.msg = String(e?.message || e);
+    upd.failed = !e?.cancel;
+  }
+  upd.busy = false;
+  btns.forEach(b => { b.disabled = false; });
+  renderUpdate();
+}
+$('updBtn').addEventListener('click', async () => {
+  const btn = $('updBtn');
+  if (await availableUpdate() || await waitingVersion()) { runUpdate(); return; }
+  btn.disabled = true;
+  btn.textContent = T`檢查中…`;
+  const info = await checkUpdate(0).catch(() => null);
+  btn.disabled = false;
+  await renderUpdate();
+  if (!info) $('verInfo').textContent = T`連不上 GitHub，等一下再試`;
+  else if (!await availableUpdate()) $('verInfo').textContent = T`v${currentVersion()}，已經是最新版`;
+});
+$('autoUpdate').addEventListener('change', async e => {
+  const on = e.target.checked;
+  store.set({ autoUpdate: on });
+  if (on) await allowAuto();
+  renderUpdate();
+});
+// 分頁一直開著：切回來時看一下有沒有新版
+const lookForUpdate = maxAge => checkUpdate(maxAge).catch(() => {}).then(renderUpdate);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) lookForUpdate(3600e3); });
 
 // 標記看過的商品
 $('markSeen').addEventListener('change', () => {
@@ -1902,7 +1973,7 @@ $('importFile').addEventListener('change', async e => {
     if (isObj(data.hiddenItems)) clean.hiddenItems = Object.fromEntries(Object.entries(data.hiddenItems).filter(([, v]) => isObj(v) && typeof v.t === 'number').slice(0, 2000));
     if (typeof data.markSeen === 'boolean') clean.markSeen = data.markSeen;
     if (data.homeCc === '' || SHIP_HOMES.includes(data.homeCc)) clean.homeCc = data.homeCc;
-    for (const k of ['quietOn', 'autoBackup']) if (typeof data[k] === 'boolean') clean[k] = data[k];
+    for (const k of ['quietOn', 'autoBackup', 'autoUpdate']) if (typeof data[k] === 'boolean') clean[k] = data[k];
     for (const k of ['quietFrom', 'quietTo']) if (Number.isInteger(data[k]) && data[k] >= 0 && data[k] <= 23) clean[k] = data[k];
     const n = clean.favorites.length, w = clean.watches.length, q = clean.quick.length;
     const c = clean.customCats.length;
@@ -1942,7 +2013,7 @@ $('langSel').addEventListener('change', async e => {
   await i18nReady;
   translateDom();
   renderUpdate();
-  checkUpdate().then(renderUpdate).catch(() => {});
+  lookForUpdate(5 * 60e3);
   document.documentElement.classList.remove('i18n-pending');
   $('langSel').value = getLang();
   const { selectedSources, dealThreshold, usedOnly, shipOnly, viewMode, favView, customCats } = await store.get(['selectedSources', 'dealThreshold', 'usedOnly', 'shipOnly', 'viewMode', 'favView', 'customCats']);

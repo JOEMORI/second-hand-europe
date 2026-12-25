@@ -169,6 +169,17 @@ input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer
 
 /* ---------- 主區頂部 ---------- */
 .main { min-width: 0; }
+/* 新版本提示 */
+.primary.small { padding: 6px 14px; font-size: 13px; }
+.upd-bar { display: flex; align-items: center; gap: 12px; padding: 10px 32px; background: var(--panel); border-bottom: 1px solid var(--line); font-size: 13px; }
+.upd-bar[hidden] { display: none; }
+.upd-text { flex: 1; min-width: 0; }
+.upd-text p { margin: 0; line-height: 1.5; }
+.upd-text b { font-weight: 650; }
+.upd-text span { margin-left: 10px; color: var(--muted); }
+.upd-hint { color: var(--muted); font-size: 12px; }
+.upd-hint.bad { color: var(--danger); }
+.upd-bar button, .upd-bar .upd-link { flex: none; white-space: nowrap; }
 .mainhead {
   position: sticky; top: 0; z-index: 5;
   background: color-mix(in srgb, var(--bg) 88%, transparent);

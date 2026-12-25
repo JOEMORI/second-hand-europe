@@ -4,7 +4,7 @@
 export const BACKUP_KEYS = [
   'favorites', 'watches', 'quick', 'customCats', 'myCats', 'selectedSources', 'dealThreshold', 'interval', 'lang',
   'usedOnly', 'shipOnly', 'newItems', 'favRemoved', 'favAutoRemove', 'notifyOn', 'notifySticky', 'notifyMode',
-  'notifyDealsOnly', 'viewMode', 'favView', 'hiddenItems', 'markSeen', 'homeCc', 'quietOn', 'quietFrom', 'quietTo', 'autoBackup',
+  'notifyDealsOnly', 'viewMode', 'favView', 'hiddenItems', 'markSeen', 'homeCc', 'quietOn', 'quietFrom', 'quietTo', 'autoBackup', 'autoUpdate',
 ];
 
 export async function backupJson() {

@@ -161,13 +161,15 @@
         <span class="sp-label">版本</span>
         <span id="verInfo" class="sp-note"></span>
         <span class="sp-gap"></span>
-        <a id="updLink" class="upd-link" target="_blank" rel="noopener" hidden></a>
+        <button type="button" id="updBtn" class="ghost small">檢查更新</button>
       </div>
+      <div class="sp-row"><label class="switch"><input type="checkbox" id="autoUpdate" checked><span></span>自動更新</label><button type="button" class="ibtn up" aria-label="說明"><svg class="ico"><use href="#i-info"/></svg><span class="tip" role="tooltip">插件頁面沒開著時自己更新。要先按過一次「現在更新」、選好插件資料夾，並在 Chrome 詢問時選「每次造訪都允許」。只從這個插件的 GitHub 下載。</span></button></div>
     </div>
   </section>
 
   <!-- ========== 主區 ========== -->
   <div class="main">
+    <div id="updBar" class="upd-bar" hidden></div>
     <header class="mainhead">
       <form id="form" autocomplete="off">
         <div class="searchbar">

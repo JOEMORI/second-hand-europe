@@ -1,9 +1,11 @@
-// 新版本提示：插件不是從 Chrome 商店安裝，不會自動更新。
-// 每天看一次 GitHub 上最新的 Release，比目前的版本新就在設定裡顯示下載連結（不會自動下載）。
+// 檢查新版本。插件不是從 Chrome 商店安裝，Chrome 不會自動更新，所以自己看：
+// GitHub 上的 version.json 寫著最新版本、更新重點、每個檔案的雜湊值。下載和安裝在 self-update.js。
 
-const API = 'https://api.github.com/repos/JOEMORI/second-hand-europe/releases/latest';
-const PAGE = 'https://github.com/JOEMORI/second-hand-europe/releases/';
-const DAY = 24 * 3600e3;
+const REPO = 'JOEMORI/second-hand-europe';
+export const RAW = `https://raw.githubusercontent.com/${REPO}/`;
+export const ZIP_URL = `https://github.com/${REPO}/archive/refs/heads/main.zip`;
+export const LOG_URL = `https://github.com/${REPO}/blob/main/CHANGELOG.md`;
+const HOUR = 3600e3;
 
 const parts = v => String(v || '').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
 export function isNewer(a, b) {
@@ -15,20 +17,37 @@ export function isNewer(a, b) {
 }
 export const currentVersion = () => chrome.runtime.getManifest().version;
 
-// 一天最多問一次；連不上就沿用上次的結果，下次再試
-export async function checkUpdate() {
-  const { updateInfo } = await chrome.storage.local.get('updateInfo');
-  if (updateInfo && Date.now() - updateInfo.at < DAY) return;
-  const res = await fetch(API, { headers: { Accept: 'application/vnd.github+json' }, credentials: 'omit', signal: AbortSignal.timeout(10000) });
-  if (!res.ok) return;
-  const r = await res.json();
-  if (!/^v?\d+(\.\d+)+$/.test(r.tag_name || '')) return;
-  const url = String(r.html_url || '').startsWith(PAGE) ? r.html_url : PAGE;
-  await chrome.storage.local.set({ updateInfo: { at: Date.now(), tag: r.tag_name.replace(/^v/i, ''), url } });
+// 檔名只接受一般的相對路徑，不能跳出插件資料夾，也不能是隱藏檔
+const safePath = p => /^[A-Za-z0-9_-][\w.-]*(\/[A-Za-z0-9_-][\w.-]*)*$/.test(p);
+export function parseInfo(j) {
+  if (!/^\d+(\.\d+)+$/.test(j?.version || '') || !/^[0-9a-f]{40}$/.test(j.commit || '')) return null;
+  const files = Object.entries(j.files || {});
+  if (!j.files?.['manifest.json'] || files.length > 500 || !files.every(([p, h]) => safePath(p) && /^[0-9a-f]{64}$/.test(h))) return null;
+  return { version: j.version, commit: j.commit, files: j.files, date: String(j.date || ''), zh: String(j.zh || '').slice(0, 200), en: String(j.en || '').slice(0, 200) };
 }
 
-// 有新版本時回傳 { tag, url }，沒有就是 null
+// 去 GitHub 看最新版本。maxAge：這麼久以內查過就不再查。連不上就沿用上次的結果
+export async function checkUpdate(maxAge = 6 * HOUR) {
+  const { updateInfo } = await chrome.storage.local.get('updateInfo');
+  if (updateInfo?.info && Date.now() - updateInfo.at < maxAge) return updateInfo.info;
+  const res = await fetch(RAW + 'main/version.json', { cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(15000) });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const info = parseInfo(await res.json());
+  if (!info) throw new Error('version.json');
+  await chrome.storage.local.set({ updateInfo: { at: Date.now(), info } });
+  return info;
+}
+
+// 有新版本時回傳資料，沒有就是 null
 export async function availableUpdate() {
   const { updateInfo } = await chrome.storage.local.get('updateInfo');
-  return updateInfo && isNewer(updateInfo.tag, currentVersion()) ? updateInfo : null;
+  return updateInfo?.info && isNewer(updateInfo.info.version, currentVersion()) ? updateInfo.info : null;
+}
+
+// 資料夾裡的檔案已經是新版、只差重新載入（例如手動覆蓋過檔案）：回傳那個版本
+export async function waitingVersion() {
+  try {
+    const m = await (await fetch(chrome.runtime.getURL('manifest.json'), { cache: 'no-store' })).json();
+    return isNewer(m.version, currentVersion()) ? m.version : null;
+  } catch { return null; }
 }

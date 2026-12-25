@@ -2,7 +2,7 @@ import { applyFilters, computeDeals, CATEGORIES, SOURCES, fmt, histKey, histRef,
 import { T, tr, i18nReady, getLang, setLang } from './i18n.js';
 import { checkFavorites } from './favcheck.js';
 import { autoBackup } from './backup.js';
-import { checkUpdate } from './update.js';
+import { autoUpdate } from './self-update.js';
 
 const PAGE = 'search.html';
 
@@ -55,6 +55,13 @@ async function allowVintedFrame() {
 }
 allowVintedFrame();
 
+// 更新後插件重新載入，頁面會被關掉：載入完再打開
+chrome.storage.local.get('reopen').then(async ({ reopen }) => {
+  if (!reopen) return;
+  await chrome.storage.local.remove('reopen');
+  if (Date.now() - reopen < 60e3) openPage();
+}).catch(() => {});
+
 // 點擊工具列圖示：打開（或切換到）搜尋頁
 chrome.action.onClicked.addListener(() => openPage());
 
@@ -102,8 +109,8 @@ chrome.alarms.onAlarm.addListener(a => {
       await maybeCheckFavs();
       // 每週自動備份（到期才存）
       await autoBackup().catch(e => console.warn('auto backup', e));
-      // 每天看一次 GitHub 有沒有新版本
-      await checkUpdate().catch(() => {});
+      // 看有沒有新版本；選過資料夾、給過權限的話，頁面沒開著時自己更新
+      await autoUpdate().catch(e => console.warn('auto update', e));
     });
   }
 });

@@ -33,19 +33,19 @@ A Chrome extension that brings Europe's second-hand marketplaces together in one
 
 ## 安裝
 
-1. 到 [Releases](../../releases) 下載最新的 `second-hand-europe.zip` 並解壓縮，把 `second-hand-europe` 資料夾放在固定位置（之後不要移動或刪除）。
+1. [下載最新版](https://github.com/JOEMORI/second-hand-europe/archive/refs/heads/main.zip)並解壓縮，把 `second-hand-europe-main` 資料夾放在固定位置（之後不要移動或刪除）。
 2. Chrome 網址列輸入 `chrome://extensions`。
 3. 打開右上角「開發人員模式」。
-4. 按「載入未封裝項目」，選 `second-hand-europe` 資料夾。
+4. 按「載入未封裝項目」，選剛才那個資料夾。
 5. 第一次使用前，先在 Chrome 正常打開一次 vinted.nl 和 vatera.hu（這兩個網站要先通過它們的檢查）。
 
-更新時把新檔案覆蓋到同一個資料夾，再到 `chrome://extensions` 按重新載入。不要按「移除」，否則收藏和追蹤會不見。
+有新版時，插件最上面會出現提示，按「現在更新」就會換好檔案、重新打開。第一次要選插件的資料夾。更新完按「以後自動更新」，Chrome 詢問時選「每次造訪都允許」，之後插件頁面沒開著時會自己更新（可以在設定裡關掉）。v1.5.9 以前的版本沒有這個按鈕，要手動把新檔案覆蓋到同一個資料夾，再到 `chrome://extensions` 按重新載入。不要按「移除」，否則收藏和追蹤會不見。
 
 ## 注意
 
 - 換算的歐元價格是約略值，以賣家當地價格為準。
 - 網站改版或擋自動讀取時，該平台可能暫時讀不到。
-- 插件每天會連到 GitHub 看一次有沒有新版本，只讀版本號，不會送出你的資料。
+- 插件每隔幾小時、還有打開頁面時，會連到這個專案的 GitHub 看有沒有新版本，不會送出你的資料。更新檔也只從這裡下載，核對過雜湊值才寫入。
 - 版本紀錄見 [CHANGELOG.md](CHANGELOG.md)。
 
 ---
@@ -72,13 +72,13 @@ Vinted, eBay.de, Marktplaats, 2dehands, Kleinanzeigen, DBA, Blocket, Tori, willh
 
 ### Install
 
-1. Download `second-hand-europe.zip` from [Releases](../../releases), unzip it and keep the `second-hand-europe` folder somewhere permanent.
+1. [Download the latest version](https://github.com/JOEMORI/second-hand-europe/archive/refs/heads/main.zip), unzip it and keep the `second-hand-europe-main` folder somewhere permanent.
 2. Open `chrome://extensions` and turn on Developer mode.
-3. Click "Load unpacked" and select the `second-hand-europe` folder.
+3. Click "Load unpacked" and select that folder.
 4. Before the first search, open vinted.nl and vatera.hu once in a normal tab.
 
-To update, copy the new files into the same folder and click reload on `chrome://extensions`. Don't click "Remove", or your saved items and watches are lost.
+When there is a new version, a bar appears at the top of the extension: press "Update now" and it replaces the files and reopens. The first time you pick the extension's folder. If you then press "Update automatically from now on" and choose "Allow on every visit" when Chrome asks, it updates by itself while the page is closed (you can turn this off in Settings). Versions up to 1.5.9 do not have this button: copy the new files into the same folder and click reload on `chrome://extensions`. Don't click "Remove", or your saved items and watches are lost.
 
-Once a day the extension asks GitHub whether there is a newer version. It only reads the version number and sends none of your data.
+Every few hours, and when you open the page, the extension asks this project's GitHub whether there is a newer version. It sends none of your data. Updates are downloaded only from there and checked against their hashes before anything is written.
 
 See [CHANGELOG.md](CHANGELOG.md) for version history.
