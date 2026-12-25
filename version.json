@@ -1,0 +1,33 @@
+{
+ "version": "1.6.0",
+ "date": "2026-12-25",
+ "zh": "插件可以自己更新了",
+ "en": "The extension can now update itself",
+ "commit": "6b747565c01957c37519f3193e19e4c8c315d153",
+ "files": {
+  "CHANGELOG.md": "a740d70c83af066e24addbf7bcd732d8d542a71ffe4ba07d2be8b0a36bfb8c0a",
+  "README.md": "6a034f11f67669e4ffa617916675241ef6ddec565d0669a0ea0a89a4740ab7f9",
+  "_locales/en/messages.json": "560b0eef198f662152c7e3f54c904da92ea93738adf25aa55dd643a10e78eb04",
+  "_locales/zh_TW/messages.json": "93d9432bd828e72090572a65baea734f107aed5e0549cc7bdf7f57bf671c40f2",
+  "background.js": "d2e8544021c3df66382547ffbbc72c3e8af17a1174bc9b4068291d2ac9efaa04",
+  "backup.js": "47d4e6551a6e10550be9bda32705eed735939c7a038804543c04969eee56f78d",
+  "catalog.js": "d497b4c7a9045bce8596612ce6c4cc74972de9d1b9c5cf48d45bf4b403a0c9d6",
+  "favcheck.js": "89f1e5c441d9e884c124a7d0fd1a6f7d396fe9c4ead86c672018e4d58a4eb1c8",
+  "frame-reader.js": "42789d2e4699d32182deb3434520dacf70685956f1550e691bb063ca07b6b454",
+  "i18n-en.js": "59400ff02b866aa12529370ada02b0f89ec0bef4cc8a29359c852a5545c26101",
+  "i18n.js": "83d9ef14b24071266d2dbccf744a1ca5a93071b21ede4e4164d50cc81e35b37c",
+  "icon128.png": "98163ac8d143bbe82905995c203efa9a662d6fe3078786c08623b90626cab8a3",
+  "icon16.png": "e082aa65176758e15ef4aead6009adb64b6b281743626f76da84c18235b1fbbe",
+  "icon32.png": "84d693366616aa42abba5cb92966242ef2b7e4e5f760ee1db4aeecc9aea0e5e3",
+  "icon48.png": "d811a6065cf015baf9929d1060f4edebbf3dc6a76bf75f99194e4a3be0a70f31",
+  "manifest.json": "25ab1f822c3ef7e5ff21af346b5586fedb84501c9f81832eb89c2079f6f1161f",
+  "offscreen.html": "f4389501f8f904de7b339301636a2ec53b49abd48f0e5389dd7bafce6133f20a",
+  "offscreen.js": "4f635666ccd867c07735c599014227aea8c473647f9a72d165eb5783c1416a3c",
+  "search.html": "740be9177c67499fcd4160b7dc5213757ade65a92d0edb2f1a9446047755e97c",
+  "search.js": "c27b39a71640beee97b90464b3e86d9872880d44aa9405e183c61dd8e328fb2a",
+  "self-update.js": "664e05d53fadbf9b9d6ebc2917ae28e37e860673f4089be549161f6450364760",
+  "sources.js": "b0fd61a782314a420d39f5fb090a2a7e997e31872669a7ec1817540706fd4e5a",
+  "style.css": "ef4b308dfe23be930194da01a7610ebd35139f44c7f57b6d6f4fd98794fab151",
+  "update.js": "12ed9516cc727127edeb1e54a07811ec8430964ccec6db9da7288991cd2804ff"
+ }
+}
